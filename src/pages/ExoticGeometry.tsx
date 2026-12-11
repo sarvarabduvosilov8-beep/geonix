@@ -1,308 +1,336 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Canvas, useThree } from '@react-three/fiber';
-import { OrbitControls, Environment, ContactShadows } from '@react-three/drei';
+import React, { useState } from 'react';
+import { Canvas } from '@react-three/fiber';
+import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
-import {
-  torusGeometry, mobiusGeometry, kleinGeometry, romanGeometry, boyGeometry,
-  enneperGeometry, diniGeometry, helicoidGeometry, catenoidGeometry,
-  stellatedDodecahedronGeometry, truncatedIcosahedronGeometry,
-  snubDodecahedronGeometry, meshSurfaceArea, meshVolume
-} from '../lib/exotic';
+import { createNoise3D } from 'simplex-noise';
 
-const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
+const noise3D = createNoise3D();
 
-type RenderMode = 'solid' | 'wireframe' | 'transparent' | 'xray';
-type Quality = 'low' | 'medium' | 'high';
-type MaterialKey = 'chrome' | 'titanium' | 'glass' | 'crystal' | 'liquid' | 'obsidian' | 'holographic' | 'ceramic' | 'gold' | 'blueglass';
+type Shape = 'gyroid' | 'sierpinski' | 'menger' | 'mandelbulb' | 'clifford' | 'hyperbolic' | 'minimal';
 
-type ParamDef = { key: string; label: string; min: number; max: number; step: number; default: number };
-
-interface ModelDef {
-  id: string;
-  name: string;
-  desc: string;
-  math: string;
-  params: ParamDef[];
-  material: MaterialKey;
-  pointCloud?: boolean;
-  build?: (p: Record<string, number>, detail: number) => THREE.BufferGeometry;
-  load?: (p: Record<string, number>, detail: number) => Promise<THREE.BufferGeometry>;
-  heavy?: boolean;
-  crossSection?: string;
-  exactArea?: boolean;
-  exactVolume?: boolean;
-  areaFormula?: string;
-  volumeFormula?: string;
+function buildGeometry(shape: Shape, params: any): THREE.BufferGeometry {
+  switch (shape) {
+    case 'gyroid': return buildGyroid(params);
+    case 'sierpinski': return buildSierpinski(params);
+    case 'menger': return buildMenger(params);
+    case 'mandelbulb': return buildMandelbulb(params);
+    case 'clifford': return buildClifford(params);
+    case 'hyperbolic': return buildHyperbolic(params);
+    case 'minimal': return buildMinimal(params);
+    default: return new THREE.BoxGeometry();
+  }
 }
 
-const MATERIALS: Record<MaterialKey, any> = {
-  chrome: { color: '#e5e7eb', metalness: 0.95, roughness: 0.08, envMapIntensity: 1.4 },
-  titanium: { color: '#9ca3af', metalness: 0.85, roughness: 0.35, envMapIntensity: 1.1 },
-  glass: { color: '#93c5fd', metalness: 0.05, roughness: 0.02, transparent: true, opacity: 0.35, transmission: 0.9, thickness: 0.5, ior: 1.45 },
-  crystal: { color: '#a5f3fc', metalness: 0.1, roughness: 0.0, transparent: true, opacity: 0.4, transmission: 0.95, thickness: 0.8, ior: 1.52 },
-  liquid: { color: '#60a5fa', metalness: 0.7, roughness: 0.15, envMapIntensity: 1.6 },
-  obsidian: { color: '#1f2937', metalness: 0.2, roughness: 0.05, envMapIntensity: 1.2 },
-  holographic: { color: '#c4b5fd', metalness: 0.4, roughness: 0.2, iridescence: 1, iridescenceIOR: 1.3, envMapIntensity: 1.3 },
-  ceramic: { color: '#e7e5e4', metalness: 0.0, roughness: 0.6, envMapIntensity: 0.8 },
-  gold: { color: '#fbbf24', metalness: 1.0, roughness: 0.12, envMapIntensity: 1.5 },
-  blueglass: { color: '#2563eb', metalness: 0.05, roughness: 0.05, transparent: true, opacity: 0.45, transmission: 0.85, thickness: 0.6, ior: 1.5 }
-};
+function buildGyroid({ res = 40, scale = 1, threshold = 0 }: any) {
+  const size = 2 * Math.PI;
+  const n = res;
+  const positions: number[] = [];
+  const step = size / n;
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < n; j++) {
+      for (let k = 0; k < n; k++) {
+        const x = (i / n - 0.5) * size * scale;
+        const y = (j / n - 0.5) * size * scale;
+        const z = (k / n - 0.5) * size * scale;
+        const v = Math.sin(x) * Math.cos(y) + Math.sin(y) * Math.cos(z) + Math.sin(z) * Math.cos(x);
+        if (Math.abs(v - threshold) < 0.15) {
+          positions.push(x, y, z);
+        }
+      }
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  return geo;
+}
 
-const MODELS: ModelDef[] = [
-  { id: 'mobius', name: "Möbius tasmasi", desc: "Bitta yuz va bitta qirraga ega non-orientable sirt.", math: "x=(R+v cos(u/2)) cos u; y=(R+v cos(u/2)) sin u; z=v sin(u/2)", params: [{ key: 'R', label: 'Katta radius R', min: 1, max: 4, step: 0.1, default: 2 }, { key: 'w', label: 'Kenglik w', min: 0.2, max: 1.2, step: 0.1, default: 0.6 }], material: 'chrome', build: (p, d) => mobiusGeometry(p.R, p.w, d, Math.round(d / 2)) },
-  { id: 'klein', name: "Klein shishasi", desc: "Yopiq non-orientable sirt; o'z-o'zini kesib o'tadi.", math: "Klein parametrik tenglamasi (8-ish param)", params: [{ key: 'R', label: 'Radius R', min: 1.5, max: 3, step: 0.1, default: 2 }], material: 'blueglass', build: (p, d) => kleinGeometry(p.R, d, d) },
-  { id: 'torus', name: "Torus", desc: "Aylanish sirti.", math: "x=(R+r cos v) cos u; y=(R+r cos v) sin u; z=r sin v", params: [{ key: 'R', label: 'Katta radius R', min: 1, max: 4, step: 0.1, default: 2 }, { key: 'r', label: 'Kichik radius r', min: 0.3, max: 1.5, step: 0.1, default: 0.7 }], material: 'gold', build: (p, d) => torusGeometry(p.R, p.r, d, d), exactArea: true, exactVolume: true, areaFormula: 'A = 4π² R r', volumeFormula: 'V = 2π² R r²' },
-  { id: 'roman', name: "Roman sirti", desc: "Steiner sirti (4-darajali algebraik sirt).", math: "x=r² sin(2u) cos²v; y=r² sin u sin(2v); z=r² cos u sin(2v)", params: [{ key: 'r', label: 'Parametr r', min: 0.5, max: 2, step: 0.1, default: 1 }], material: 'obsidian', build: (p, d) => romanGeometry(p.r, d, d) },
-  { id: 'boy', name: "Boy sirti", desc: "Real proyektiv tekislikning immersiyasi.", math: "Boy immersion formula", params: [{ key: 'detail', label: 'Detallik', min: 20, max: 60, step: 4, default: 36 }], material: 'holographic', build: (p) => boyGeometry(Math.round(p.detail), Math.round(p.detail)) },
-  { id: 'gyroid', name: "Gyroid", desc: "Uch marta periodik minimal sirt.", math: "sin x cos y + sin y cos z + sin z cos x = 0", params: [{ key: 'eps', label: 'Qalinlik (eps)', min: 0.05, max: 0.4, step: 0.05, default: 0.15 }], heavy: true, material: 'crystal', pointCloud: true, load: async (p, d) => (await import('../lib/exoticHeavy')).gyroidPoints(d, p.eps) },
-  { id: 'sierpinski', name: "Sierpinski tetraedri", desc: "Fraktal tetraedr (rekursiv bo'linish).", math: "Rekursiv tetraedr bo'linishi", params: [{ key: 'iter', label: 'Iteratsiya', min: 0, max: isMobile ? 3 : 4, step: 1, default: 2 }], heavy: true, material: 'gold', load: async (p) => (await import('../lib/exoticHeavy')).sierpinskiGeometry(Math.round(p.iter), 2) },
-  { id: 'menger', name: "Menger kubik", desc: "Fraktal kub (rekursiv kub).", math: "Rekursiv Menger kub", params: [{ key: 'iter', label: 'Iteratsiya', min: 0, max: isMobile ? 2 : 3, step: 1, default: 2 }], heavy: true, material: 'titanium', load: async (p) => (await import('../lib/exoticHeavy')).mengerGeometry(Math.round(p.iter), 2) },
-  { id: 'stellated', name: "Buyuk stellatsiyalangan dodekaedr", desc: "Dodekaedr yuzalarini stellatsiya qilish.", math: "Dodekaedr yuzalari stellatsiyasi", params: [], material: 'gold', build: () => stellatedDodecahedronGeometry(1) },
-  { id: 'truncated', name: "Kesilgan ikosaedr", desc: "Futbol to'pi (12 beshburchak + 20 oltiburchak).", math: "Icosahedron truncation", params: [], material: 'ceramic', build: () => truncatedIcosahedronGeometry(1.5), exactArea: true, exactVolume: true, areaFormula: 'A = 3√25+10√5 · a²', volumeFormula: 'V = (125+43√5)/4 · a³' },
-  { id: 'enneper', name: "Enneper sirti", desc: "Minimal sirt (parametrik).", math: "x=u-u³/3+uv²; y=v-v³/3+vu²; z=u²-v²", params: [{ key: 'scale', label: 'Masshtab', min: 0.3, max: 1.2, step: 0.1, default: 0.6 }], material: 'liquid', build: (p, d) => enneperGeometry(Math.round(d * 0.6), Math.round(d * 0.6), p.scale) },
-  { id: 'dini', name: "Dini sirti", desc: "Burama minimal sirt.", math: "x=a cos u sin v; y=a sin u sin v; z=a(cos v+ln tan(v/2))+b u", params: [{ key: 'a', label: 'a', min: 0.5, max: 2, step: 0.1, default: 1 }, { key: 'b', label: 'b (burama)', min: 0.1, max: 1, step: 0.1, default: 0.3 }], material: 'holographic', build: (p, d) => diniGeometry(p.a, p.b, d, Math.round(d / 2)) },
-  { id: 'mandelbulb', name: "Mandelbulb", desc: "3D Mandelbrot fraktali (nuqtalar buluti).", math: "z -> z^8 + c (spherical)", params: [{ key: 'iters', label: 'Iteratsiya', min: 4, max: 10, step: 1, default: 6 }], heavy: true, material: 'obsidian', pointCloud: true, load: async (p, d) => (await import('../lib/exoticHeavy')).mandelbulbPoints(d, Math.round(p.iters)) },
-  { id: 'mandelbox', name: "Mandelbox", desc: "3D Mandelbox fraktali (nuqtalar buluti).", math: "Fold + sphere inversion", params: [{ key: 'scale', label: 'Masshtab', min: 1.5, max: 3, step: 0.1, default: 2 }, { key: 'fold', label: 'Buklash', min: 0.5, max: 1.5, step: 0.1, default: 1 }], heavy: true, material: 'blueglass', pointCloud: true, load: async (p, d) => (await import('../lib/exoticHeavy')).mandelboxPoints(d, 8, p.scale, p.fold) },
-  { id: 'snub', name: "Snub dodecaedr", desc: "Archimed o'n ikki burchak (chiral).", math: "Archimedean snub dodecahedron", params: [], material: 'ceramic', build: () => snubDodecahedronGeometry(), exactArea: true, exactVolume: true, areaFormula: 'A = 20√3 + 3√(25+10√5) · a²', volumeFormula: 'V ≈ 37.62 a³' },
-  { id: 'helicoid', name: "Helikoid", desc: "Burama minimal sirt.", math: "x=u cos v; y=u sin v; z=v", params: [{ key: 'R', label: 'Radius R', min: 1, max: 3, step: 0.1, default: 2 }, { key: 'turns', label: 'Aylanishlar', min: 1, max: 4, step: 0.5, default: 2 }], material: 'liquid', build: (p, d) => helicoidGeometry(p.R, p.turns, d, Math.round(d * 1.5)) },
-  { id: 'catenoid', name: "Katenoid", desc: "Ikkita aylana orasidagi minimal sirt.", math: "x=a cosh(u/a) cos v; y=a cosh(u/a) sin v; z=u", params: [{ key: 'a', label: 'a', min: 0.5, max: 2, step: 0.1, default: 1 }], material: 'glass', build: (p, d) => catenoidGeometry(p.a, d, d) },
+function buildSierpinski({ depth = 3, size = 2 }: any) {
+  const geo = new THREE.BufferGeometry();
+  const verts: number[] = [];
+  const idx: number[] = [];
+  const s = size;
+  const tet = (cx: number, cy: number, cz: number, side: number, d: number) => {
+    if (d <= 0) {
+      const h = side * Math.sqrt(2 / 3);
+      const r = side / Math.sqrt(3);
+      const pts = [
+        [cx, cy + h * 2 / 3, cz],
+        [cx - r, cy - h / 3, cz + side / 2],
+        [cx + r, cy - h / 3, cz + side / 2],
+        [cx, cy - h / 3, cz - side]
+      ];
+      const base = verts.length / 3;
+      for (const p of pts) verts.push(...p);
+      idx.push(base, base + 1, base + 2, base, base + 1, base + 3, base, base + 2, base + 3, base + 1, base + 2, base + 3);
+      return;
+    }
+    const half = side / 2;
+    const h = half * Math.sqrt(2 / 3);
+    tet(cx, cy + h * 2 / 3, cz, half, d - 1);
+    tet(cx - half / Math.sqrt(3), cy - h / 3, cz + half / 2, half, d - 1);
+    tet(cx + half / Math.sqrt(3), cy - h / 3, cz + half / 2, half, d - 1);
+    tet(cx, cy - h / 3, cz - half, half, d - 1);
+  };
+  tet(0, 0, 0, s, depth);
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function buildMenger({ depth = 2, size = 2 }: any) {
+  const geo = new THREE.BufferGeometry();
+  const boxes: { x: number; y: number; z: number; s: number }[] = [];
+  const recurse = (cx: number, cy: number, cz: number, s: number, d: number) => {
+    if (d <= 0) { boxes.push({ x: cx, y: cy, z: cz, s }); return; }
+    const t = s / 3;
+    for (let i = -1; i <= 1; i++) {
+      for (let j = -1; j <= 1; j++) {
+        for (let k = -1; k <= 1; k++) {
+          const zeros = (i === 0 ? 1 : 0) + (j === 0 ? 1 : 0) + (k === 0 ? 1 : 0);
+          if (zeros >= 2) continue;
+          recurse(cx + i * t, cy + j * t, cz + k * t, t, d - 1);
+        }
+      }
+    }
+  };
+  recurse(0, 0, 0, size, depth);
+  const positions: number[] = [];
+  const indices: number[] = [];
+  let vBase = 0;
+  for (const b of boxes) {
+    const g = new THREE.BoxGeometry(b.s, b.s, b.s);
+    const pos = g.getAttribute('position') as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      positions.push(pos.getX(i) + b.x, pos.getY(i) + b.y, pos.getZ(i) + b.z);
+    }
+    const ind = g.index!;
+    for (let i = 0; i < ind.count; i++) indices.push(ind.getX(i) + vBase);
+    vBase += pos.count;
+  }
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function buildMandelbulb({ power = 8, iterations = 6, res = 48 }: any) {
+  const n = res;
+  const size = 2.5;
+  const positions: number[] = [];
+  const step = (size * 2) / n;
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < n; j++) {
+      for (let k = 0; k < n; k++) {
+        const x = -size + i * step;
+        const y = -size + j * step;
+        const z = -size + k * step;
+        let zx = x, zy = y, zz = z;
+        let dr = 1, r = 0;
+        let escaped = false;
+        for (let it = 0; it < iterations; it++) {
+          r = Math.sqrt(zx * zx + zy * zy + zz * zz);
+          if (r > 2) { escaped = true; break; }
+          const theta = Math.acos(Math.max(-1, Math.min(1, zz / (r || 1))));
+          const phi = Math.atan2(zy, zx);
+          dr = Math.pow(r, power - 1) * power * dr + 1;
+          const rp = Math.pow(r, power);
+          zx = rp * Math.sin(theta * power) * Math.cos(phi * power) + x;
+          zy = rp * Math.sin(theta * power) * Math.sin(phi * power) + y;
+          zz = rp * Math.cos(theta * power) + z;
+        }
+        if (!escaped && r < 2) {
+          positions.push(x, y, z);
+        }
+      }
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  return geo;
+}
+
+function buildClifford({ a = 1.7, b = 1.7, c = 0.6, d = 1.2, n = 80000 }: any) {
+  const positions: number[] = [];
+  let x = 0.1, y = 0, z = 0;
+  for (let i = 0; i < n; i++) {
+    const nx = Math.sin(a * y) + c * Math.cos(a * x);
+    const ny = Math.sin(b * x) + d * Math.cos(b * y);
+    const nz = Math.sin(c * z) + a * Math.cos(d * x);
+    x = nx; y = ny; z = nz;
+    positions.push(x * 0.5, y * 0.5, z * 0.5);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  return geo;
+}
+
+function buildHyperbolic({ k = 1, res = 40 }: any) {
+  const n = res;
+  const positions: number[] = [];
+  const indices: number[] = [];
+  const R = 1.5;
+  for (let i = 0; i <= n; i++) {
+    for (let j = 0; j <= n; j++) {
+      const u = (i / n - 0.5) * Math.PI * 1.5;
+      const v = (j / n) * Math.PI * 2;
+      const denom = Math.cosh(v);
+      const x = (Math.cos(u) / denom) * R;
+      const y = (Math.sin(u) / denom) * R;
+      const z = Math.tanh(v) * R * k;
+      positions.push(x, y, z);
+    }
+  }
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < n; j++) {
+      const a = i * (n + 1) + j;
+      const b = a + 1;
+      const c = a + (n + 1);
+      const d = c + 1;
+      indices.push(a, b, c, b, d, c);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function buildMinimal({ type = 'catenoid', res = 40 }: any) {
+  const n = res;
+  const positions: number[] = [];
+  const indices: number[] = [];
+  const R = 1.2;
+  for (let i = 0; i <= n; i++) {
+    for (let j = 0; j <= n; j++) {
+      const u = (i / n - 0.5) * Math.PI * 1.6;
+      const v = (j / n) * Math.PI * 2;
+      let x, y, z;
+      if (type === 'catenoid') {
+        const c = Math.cosh(u);
+        x = R * Math.cos(v) / c;
+        y = R * Math.sin(v) / c;
+        z = R * u;
+      } else {
+        const a = 0.5;
+        x = (a * Math.cosh(u) * Math.cos(v)) / (Math.cosh(u) * Math.cosh(u) - Math.sin(v) * Math.sin(v));
+        y = (a * Math.cosh(u) * Math.sin(v)) / (Math.cosh(u) * Math.cosh(u) - Math.sin(v) * Math.sin(v));
+        z = (a * Math.sinh(u)) / (Math.cosh(u) * Math.cosh(u) - Math.sin(v) * Math.sin(v));
+      }
+      positions.push(x, y, z);
+    }
+  }
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < n; j++) {
+      const a = i * (n + 1) + j;
+      const b = a + 1;
+      const c = a + (n + 1);
+      const d = c + 1;
+      indices.push(a, b, c, b, d, c);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+const SHAPES: { id: Shape; label: string; desc: string }[] = [
+  { id: 'gyroid', label: 'Gyroid', desc: 'Minimal sirt — TPMS' },
+  { id: 'sierpinski', label: 'Sierpinski', desc: 'Fraktal tetraedr' },
+  { id: 'menger', label: 'Menger', desc: 'Menger kub' },
+  { id: 'mandelbulb', label: 'Mandelbulb', desc: '3D Mandelbrot' },
+  { id: 'clifford', label: 'Clifford', desc: 'Attractor nuqtalar' },
+  { id: 'hyperbolic', label: 'Giperbolik', desc: 'Pseudosfera' },
+  { id: 'minimal', label: 'Minimal', desc: 'Katenoid / Enneper' }
 ];
 
-function Scene({ geom, pointCloud, materialKey, renderMode, autoRotate, autoRotateSpeed, controlsRef }: any) {
-  const invalidate = useThree((s) => s.invalidate);
-  useEffect(() => { invalidate(); }, [geom, invalidate]);
-  const m = MATERIALS[materialKey as MaterialKey];
-  const transparent = renderMode === 'transparent' || renderMode === 'xray';
-  const wireframe = renderMode === 'wireframe' || renderMode === 'xray';
-  const opacity = renderMode === 'xray' ? 0.25 : (m.transparent ? m.opacity : (transparent ? 0.4 : 1));
-  return (
-    <>
-      <Environment preset="studio" background={false} />
-      <ambientLight intensity={0.35} />
-      <directionalLight position={[6, 8, 6]} intensity={1.1} castShadow />
-      <directionalLight position={[-5, 4, -4]} intensity={0.5} />
-      <pointLight position={[0, 6, 0]} intensity={0.4} />
-      <ContactShadows position={[0, -2.2, 0]} opacity={0.45} scale={10} blur={2.5} far={4} />
-      {pointCloud ? (
-        <points geometry={geom}>
-          <pointsMaterial size={isMobile ? 0.06 : 0.04} color={m.color || '#67e8f9'} sizeAttenuation />
-        </points>
-      ) : (
-        <mesh geometry={geom} castShadow receiveShadow>
-          <meshPhysicalMaterial
-            color={m.color}
-            metalness={m.metalness ?? 0}
-            roughness={m.roughness ?? 0.4}
-            transparent={transparent || m.transparent}
-            opacity={opacity}
-            transmission={m.transmission ?? 0}
-            thickness={m.thickness ?? 0}
-            ior={m.ior ?? 1.5}
-            iridescence={m.iridescence ?? 0}
-            iridescenceIOR={m.iridescenceIOR ?? 1.3}
-            envMapIntensity={m.envMapIntensity ?? 1}
-            wireframe={wireframe}
-          />
-        </mesh>
-      )}
-      <OrbitControls ref={controlsRef} enableZoom enablePan enableRotate autoRotate={autoRotate} autoRotateSpeed={autoRotateSpeed} makeDefault />
-    </>
-  );
-}
-
-function CameraFit({ geometry, controlsRef, resetToken }: { geometry: THREE.BufferGeometry; controlsRef: any; resetToken: number }) {
-  const { camera, size } = useThree();
-  useEffect(() => {
-    geometry.computeBoundingSphere();
-    const sphere = geometry.boundingSphere;
-    if (!sphere || sphere.radius === 0) return;
-    const radius = sphere.radius;
-    const center = sphere.center.clone();
-    const persp = camera as THREE.PerspectiveCamera;
-    const fov = (persp.fov || 50) * Math.PI / 180;
-    const aspect = size.width / Math.max(size.height, 1);
-    const halfVert = Math.tan(fov / 2);
-    const halfHoriz = halfVert * aspect;
-    const minHalf = Math.max(Math.min(halfVert, halfHoriz), 1e-4);
-    const distance = radius / (0.7 * minHalf);
-    const dir = new THREE.Vector3(1, 0.72, 1).normalize();
-    camera.position.copy(center.clone().add(dir.multiplyScalar(distance)));
-    camera.lookAt(center);
-    if (controlsRef?.current) {
-      controlsRef.current.target.copy(center);
-      controlsRef.current.update();
-    }
-  }, [geometry, camera, size.width, size.height, resetToken]);
-  return null;
-}
-
-export default function ExoticGeometry({ initial }: { initial?: any }) {
-  const [selected, setSelected] = useState<string>(initial?.id || MODELS[0].id);
-  const model = MODELS.find(m => m.id === selected)!;
-  const [params, setParams] = useState<Record<string, number>>(() => {
-    const init: Record<string, number> = {};
-    for (const m of MODELS) for (const p of m.params) init[`${m.id}:${p.key}`] = p.default;
-    return init;
-  });
-  const curParams: Record<string, number> = {};
-  for (const p of model.params) curParams[p.key] = params[`${selected}:${p.key}`] ?? p.default;
-
-  const [quality, setQuality] = useState<Quality>(isMobile ? 'low' : 'medium');
-  const [renderMode, setRenderMode] = useState<RenderMode>('solid');
+export default function ExoticGeometry() {
+  const [shape, setShape] = useState<Shape>('gyroid');
+  const [params, setParams] = useState<any>({ res: 36, scale: 1, threshold: 0, depth: 2, size: 2, power: 8, iterations: 6, a: 1.7, b: 1.7, c: 0.6, d: 1.2, n: 60000, type: 'catenoid', k: 1 });
+  const [color, setColor] = useState('#22d3ee');
+  const [wire, setWire] = useState(false);
   const [autoRotate, setAutoRotate] = useState(true);
-  const [autoRotateSpeed, setAutoRotateSpeed] = useState(1.2);
-  const [mobilePerf, setMobilePerf] = useState(isMobile);
-  const [resetToken, setResetToken] = useState(0);
-  const [fullscreen, setFullscreen] = useState(false);
-  const containerRef = useRef<HTMLDivElement>(null);
-  const controlsRef = useRef<any>(null);
+  const [busy, setBusy] = useState(false);
+  const [geo, setGeo] = useState<THREE.BufferGeometry | null>(null);
 
-  const detail = useMemo(() => {
-    const base = isMobile ? 24 : 40;
-    const qm = quality === 'high' ? 1.5 : quality === 'low' ? 0.6 : 1;
-    const pm = mobilePerf ? 0.7 : 1;
-    return Math.max(8, Math.round(base * qm * pm));
-  }, [quality, mobilePerf]);
-
-  const [geom, setGeom] = useState<THREE.BufferGeometry>(() => new THREE.BufferGeometry());
-  const [loading, setLoading] = useState(false);
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    (async () => {
+  const generate = () => {
+    setBusy(true);
+    setTimeout(() => {
       try {
-        const g = model.heavy ? await model.load!(curParams, detail) : model.build!(curParams, detail);
-        if (!cancelled) { setGeom(g); setLoading(false); }
+        const g = buildGeometry(shape, params);
+        setGeo(g);
       } catch (e) {
         console.error(e);
-        if (!cancelled) { setGeom(new THREE.BufferGeometry()); setLoading(false); }
       }
-    })();
-    return () => { cancelled = true; };
-  }, [selected, JSON.stringify(curParams), detail]);
-
-  const area = useMemo(() => (geom && geom.attributes.position ? meshSurfaceArea(geom) : 0), [geom]);
-  const volume = useMemo(() => (geom && geom.attributes.position && !model.pointCloud ? meshVolume(geom) : 0), [geom, model.pointCloud]);
-
-  const resetCamera = () => {
-    setResetToken(v => v + 1);
+      setBusy(false);
+    }, 30);
   };
 
-  const toggleFullscreen = async () => {
-    if (!containerRef.current) return;
-    if (!document.fullscreenElement) {
-      await containerRef.current.requestFullscreen();
-      setFullscreen(true);
-    } else {
-      await document.exitFullscreen();
-      setFullscreen(false);
-    }
-  };
+  React.useEffect(() => { generate(); }, [shape]);
 
-  useEffect(() => {
-    const onFs = () => setFullscreen(!!document.fullscreenElement);
-    document.addEventListener('fullscreenchange', onFs);
-    return () => document.removeEventListener('fullscreenchange', onFs);
-  }, []);
+  const shapeInfo = SHAPES.find((s) => s.id === shape)!;
 
   return (
-    <div ref={containerRef} className="h-full overflow-y-auto bg-slate-950 text-slate-100 p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] thin-scroll">
-      <div className="flex items-center justify-between mb-3">
-        <div>
-          <h1 className="text-2xl font-bold">Exotic Geometry</h1>
-          <p className="text-sm text-slate-400">17 ta eksotik shakl: haqiqiy parametrik tenglamalar asosida.</p>
+    <div className="flex h-full flex-col lg:flex-row">
+      <aside className="flex w-full shrink-0 flex-col border-b border-white/[0.07] bg-[#0a0d16]/60 lg:w-[300px] lg:border-b-0 lg:border-r">
+        <div className="border-b border-white/[0.07] px-4 py-3">
+          <h2 className="text-[13px] font-semibold text-white">Exotic geometriya</h2>
+          <p className="text-[10.5px] text-slate-400">Fraktal, minimal sirt va giperbolik shakllar</p>
         </div>
-        <button onClick={toggleFullscreen} className="px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-900 text-xs hover:bg-slate-800">
-          {fullscreen ? 'Chiqish' : "To'liq ekran"}
-        </button>
-      </div>
-      <div className="grid grid-cols-1 lg:grid-cols-[240px_1fr_320px] gap-4">
-        <div className="lg:hidden">
-          <select value={selected} onChange={e => setSelected(e.target.value)} className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100">
-            {MODELS.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
-          </select>
-        </div>
-        <div className="hidden lg:block bg-slate-900/60 rounded-xl p-3 border border-slate-800 lg:max-h-[75vh] lg:overflow-auto">
-          {MODELS.map(m => (
-            <button key={m.id} onClick={() => setSelected(m.id)}
-              className={`w-full text-left px-3 py-2 rounded-lg mb-1 text-sm transition ${selected === m.id ? 'bg-cyan-600/30 text-cyan-200 border border-cyan-500/40' : 'hover:bg-slate-800 border border-transparent'}`}>
-              {m.name}
-            </button>
-          ))}
-        </div>
-        <div className="bg-slate-900/60 rounded-xl border border-slate-800 overflow-hidden">
-          <div className="relative w-full aspect-[4/3] lg:aspect-video min-h-[260px]">
-            {loading && (
-              <div className="absolute inset-0 z-10 flex items-center justify-center bg-slate-950/60 text-slate-300 text-sm">
-                Yuklanmoqda…
-              </div>
-            )}
-            <Canvas dpr={mobilePerf ? [1, 1.2] : [1, 2]} frameloop={autoRotate ? 'always' : 'demand'} camera={{ position: [4, 4, 4], fov: 50 }}>
-              <Scene geom={geom} pointCloud={!!model.pointCloud} materialKey={model.material} renderMode={renderMode} autoRotate={autoRotate} autoRotateSpeed={autoRotateSpeed} controlsRef={controlsRef} />
-              <CameraFit geometry={geom} controlsRef={controlsRef} resetToken={resetToken} />
-            </Canvas>
+        <div className="no-scrollbar flex-1 overflow-y-auto p-3">
+          <div className="space-y-1">
+            {SHAPES.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => setShape(s.id)}
+                className={`w-full rounded-lg border px-3 py-2 text-left transition-colors ${
+                  shape === s.id ? 'border-cyan-300/40 bg-cyan-300/[0.12] text-cyan-100' : 'border-white/[0.06] bg-white/[0.02] text-slate-300 hover:bg-white/[0.05]'
+                }`}
+              >
+                <div className="text-[12px] font-medium">{s.label}</div>
+                <div className="text-[10px] opacity-70">{s.desc}</div>
+              </button>
+            ))}
           </div>
-          <div className="flex flex-wrap gap-2 p-3 text-[11px]">
-            <button onClick={() => setRenderMode('solid')} className={`px-2 py-1 rounded-md border ${renderMode === 'solid' ? 'bg-cyan-600/40 border-cyan-400' : 'bg-slate-900/70 border-slate-700'}`}>Solid</button>
-            <button onClick={() => setRenderMode('wireframe')} className={`px-2 py-1 rounded-md border ${renderMode === 'wireframe' ? 'bg-cyan-600/40 border-cyan-400' : 'bg-slate-900/70 border-slate-700'}`}>Wireframe</button>
-            <button onClick={() => setRenderMode('transparent')} className={`px-2 py-1 rounded-md border ${renderMode === 'transparent' ? 'bg-cyan-600/40 border-cyan-400' : 'bg-slate-900/70 border-slate-700'}`}>Transparent</button>
-            <button onClick={() => setRenderMode('xray')} className={`px-2 py-1 rounded-md border ${renderMode === 'xray' ? 'bg-cyan-600/40 border-cyan-400' : 'bg-slate-900/70 border-slate-700'}`}>X-ray</button>
-            <button onClick={() => setAutoRotate(v => !v)} className="px-2 py-1 rounded-md border bg-slate-900/70 border-slate-700">{autoRotate ? 'Auto: on' : 'Auto: off'}</button>
-            <button onClick={resetCamera} className="px-2 py-1 rounded-md border bg-slate-900/70 border-slate-700">Reset kamera</button>
-          </div>
-        </div>
-        <div className="bg-slate-900/60 rounded-xl p-4 border border-slate-800 lg:max-h-[75vh] lg:overflow-auto space-y-3">
-          <h2 className="text-lg font-semibold text-cyan-300">{model.name}</h2>
-          <p className="text-sm text-slate-300">{model.desc}</p>
-          <div className="text-xs text-slate-400">
-            <span className="text-slate-500">Formula: </span>
-            <span className="font-mono text-cyan-200">{model.math}</span>
-          </div>
-          <div className="text-xs text-slate-400 space-y-1">
-            <div>Material: <span className="text-slate-200">{model.material}</span></div>
-            {model.areaFormula && <div>Yuza formulasi: <span className="text-slate-200">{model.areaFormula}</span></div>}
-            {model.volumeFormula && <div>Hajm formulasi: <span className="text-slate-200">{model.volumeFormula}</span></div>}
-            {!model.pointCloud && (
-              <>
-                <div>Yuza (mesh): <span className="text-slate-200">{area.toFixed(4)} {model.exactArea ? '(mesh taxminiy)' : '(taxminiy)'}</span></div>
-                <div>Hajm (mesh): <span className="text-slate-200">{volume.toFixed(4)} {model.exactVolume ? '(mesh taxminiy)' : '(taxminiy)'}</span></div>
-              </>
-            )}
-            {model.pointCloud && <div className="text-slate-500">Fraktal: nuqtalar buluti (hajm N/A)</div>}
-            <div className="text-slate-500">{model.crossSection || ''}</div>
-          </div>
-          {model.params.map(p => (
-            <div key={p.key} className="mb-2">
-              <label className="text-xs text-slate-400 flex justify-between">
-                <span>{p.label}</span>
-                <span className="font-mono">{curParams[p.key]}</span>
-              </label>
-              <input type="range" min={p.min} max={p.max} step={p.step}
-                value={curParams[p.key]}
-                onChange={e => setParams(prev => ({ ...prev, [`${selected}:${p.key}`]: parseFloat(e.target.value) }))}
-                className="w-full accent-cyan-400" />
+
+          <div className="mt-4 space-y-3">
+            <div>
+              <label className="block text-[10.5px] text-slate-400">Rang</label>
+              <input type="color" value={color} onChange={(e) => setColor(e.target.value)} className="mt-1 h-8 w-full cursor-pointer rounded border border-white/[0.08] bg-transparent" />
             </div>
-          ))}
-          <div className="space-y-2 pt-2 border-t border-slate-800">
-            <div className="text-xs text-slate-400">Render sifati</div>
-            <div className="flex gap-2">
-              {(['low', 'medium', 'high'] as Quality[]).map(q => (
-                <button key={q} onClick={() => setQuality(q)} className={`px-2 py-1 text-xs rounded-md border ${quality === q ? 'bg-cyan-600/40 border-cyan-400' : 'bg-slate-900/70 border-slate-700'}`}>
-                  {q}
-                </button>
-              ))}
-            </div>
-            <label className="flex items-center gap-2 text-xs text-slate-400">
-              <input type="checkbox" checked={mobilePerf} onChange={e => setMobilePerf(e.target.checked)} />
-              Mobil performance mode
+            <label className="flex items-center gap-2 text-[11px] text-slate-300">
+              <input type="checkbox" checked={wire} onChange={(e) => setWire(e.target.checked)} />
+              Wireframe
             </label>
-            <div className="text-xs text-slate-400 flex items-center gap-2">
-              <span>Auto-rotate tezligi</span>
-              <input type="range" min={0.2} max={4} step={0.2} value={autoRotateSpeed}
-                onChange={e => setAutoRotateSpeed(parseFloat(e.target.value))} className="flex-1 accent-cyan-400" />
-            </div>
-            <div className="text-xs text-slate-500">Polygon/detail: {detail}</div>
+            <label className="flex items-center gap-2 text-[11px] text-slate-300">
+              <input type="checkbox" checked={autoRotate} onChange={(e) => setAutoRotate(e.target.checked)} />
+              Avtomatik aylanish
+            </label>
+            <button type="button" onClick={generate} disabled={busy} className="btn w-full">
+              {busy ? 'Yaratilmoqda…' : 'Qayta yaratish'}
+            </button>
           </div>
+        </div>
+      </aside>
+
+      <div className="relative min-h-0 flex-1">
+        <Canvas camera={{ position: [0, 0, 5], fov: 55 }} gl={{ antialias: true, alpha: true }}>
+          <ambientLight intensity={0.5} />
+          <directionalLight position={[5, 5, 5]} intensity={1} />
+          <pointLight position={[-5, -5, -5]} intensity={0.4} color="#7c3aed" />
+          {geo && (
+            <mesh geometry={geo}>
+              <meshStandardMaterial color={color} wireframe={wire} roughness={0.4} metalness={0.2} />
+            </mesh>
+          )}
+          <OrbitControls autoRotate={autoRotate} autoRotateSpeed={1.2} enableDamping />
+        </Canvas>
+        <div className="pointer-events-none absolute bottom-3 left-3 rounded-lg border border-white/[0.08] bg-black/40 px-3 py-1.5 text-[10.5px] text-slate-300 backdrop-blur">
+          {shapeInfo.label} · {shapeInfo.desc}
         </div>
       </div>
     </div>
