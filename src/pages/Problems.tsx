@@ -166,7 +166,7 @@ export default function Problems() {
                 <h2 className="text-lg font-semibold text-cyan-300">{detail.title}</h2>
                 <span className="text-xs font-semibold" style={{ color: levelColor }}>{detail.level}</span>
               </div>
-              <p className="text-sm text-slate-300">Mavzu: {detail.topic}</p>
+              <p className="text-sm text-slate-300">Mavzu: {TOPICS.find((t) => t.id === (detail.topic as Topic))?.label || detail.topic}</p>
               <p className="text-sm text-slate-200 leading-relaxed">{detail.statement}</p>
 
               {detail.solid ? (
