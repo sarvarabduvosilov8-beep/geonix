@@ -1,13 +1,480 @@
 import { handleAi } from './ai.js';
 
-// Static asset Worker for the GEONIX single-page app.
-// /api/ai is proxied to Groq server-side so the API key never reaches the browser.
+const MIGRATIONS = `CREATE TABLE IF NOT EXISTS teachers (
+  id TEXT PRIMARY KEY,
+  login_id TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  name TEXT NOT NULL,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS classes (
+  id TEXT PRIMARY KEY,
+  teacher_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  year TEXT,
+  created_at INTEGER NOT NULL,
+  FOREIGN KEY (teacher_id) REFERENCES teachers(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS students (
+  id TEXT PRIMARY KEY,
+  teacher_id TEXT NOT NULL,
+  class_id TEXT,
+  first_name TEXT NOT NULL,
+  last_name TEXT NOT NULL,
+  year TEXT,
+  join_token TEXT NOT NULL UNIQUE,
+  created_at INTEGER NOT NULL,
+  last_seen_at INTEGER,
+  FOREIGN KEY (teacher_id) REFERENCES teachers(id) ON DELETE CASCADE,
+  FOREIGN KEY (class_id) REFERENCES classes(id) ON DELETE SET NULL
+);
+CREATE TABLE IF NOT EXISTS student_activity (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  student_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  detail TEXT,
+  score REAL,
+  created_at INTEGER NOT NULL,
+  FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS admin_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS login_attempts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ip TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_students_teacher ON students(teacher_id);
+CREATE INDEX IF NOT EXISTS idx_students_class ON students(class_id);
+CREATE INDEX IF NOT EXISTS idx_activity_student ON student_activity(student_id);
+CREATE INDEX IF NOT EXISTS idx_login_attempts_ip ON login_attempts(ip);`;
+
+let dbReady = false;
+async function initDb(env) {
+  if (dbReady) return;
+  const stmts = MIGRATIONS.split(';').map((s) => s.trim()).filter(Boolean);
+  for (const s of stmts) {
+    await env.DB.prepare(s).run();
+  }
+  dbReady = true;
+}
+
+function json(data, status = 200, extraHeaders = {}) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { 'Content-Type': 'application/json', ...extraHeaders }
+  });
+}
+
+function getCookie(request, name) {
+  const c = request.headers.get('Cookie') || '';
+  const m = c.match(new RegExp('(?:^|;\\s*)' + name + '=([^;]+)'));
+  return m ? decodeURIComponent(m[1]) : null;
+}
+
+function b64(buf) {
+  return btoa(String.fromCharCode(...new Uint8Array(buf)));
+}
+function b64url(buf) {
+  return b64(buf).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
+}
+function b64dec(s) {
+  const pad = s.length % 4 === 0 ? '' : '='.repeat(4 - (s.length % 4));
+  const bin = atob(s.replace(/-/g, '+').replace(/_/g, '/') + pad);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+
+async function hmacSign(secret, message) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(message));
+  return b64url(sig);
+}
+
+async function makeSessionCookie(env, payload) {
+  const exp = payload.exp || Date.now() + 7 * 24 * 3600 * 1000;
+  const data = { ...payload, exp };
+  const body = b64url(new TextEncoder().encode(JSON.stringify(data)));
+  const sig = await hmacSign(env.SESSION_SECRET, body);
+  const value = body + '.' + sig;
+  const secure = 'Secure; ';
+  return `session=${value}; Path=/; HttpOnly; ${secure}SameSite=Lax; Max-Age=${Math.floor((exp - Date.now()) / 1000)}`;
+}
+
+async function getSession(request, env) {
+  const raw = getCookie(request, 'session');
+  if (!raw) return null;
+  const parts = raw.split('.');
+  if (parts.length !== 2) return null;
+  const sig = await hmacSign(env.SESSION_SECRET, parts[0]);
+  if (sig !== parts[1]) return null;
+  try {
+    const bytes = b64dec(parts[0]);
+    const data = JSON.parse(new TextDecoder().decode(bytes));
+    if (!data.exp || Date.now() > data.exp) return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+async function hashPassword(password) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const keyMaterial = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt, iterations: 100000, hash: 'SHA-256' }, keyMaterial, 256);
+  return `pbkdf2$100000$${b64(salt)}$${b64(bits)}`;
+}
+
+async function verifyPassword(password, stored) {
+  const parts = (stored || '').split('$');
+  if (parts.length !== 4 || parts[0] !== 'pbkdf2') return false;
+  const iters = parseInt(parts[1], 10);
+  const salt = b64dec(parts[2]);
+  const expected = parts[3];
+  const keyMaterial = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt, iterations: iters, hash: 'SHA-256' }, keyMaterial, 256);
+  return b64(bits) === expected;
+}
+
+async function checkRateLimit(env, ip) {
+  const now = Date.now();
+  const windowMs = 15 * 60 * 1000;
+  await env.DB.prepare('DELETE FROM login_attempts WHERE created_at < ?').bind(now - windowMs).run();
+  const row = await env.DB.prepare('SELECT COUNT(*) AS c FROM login_attempts WHERE ip = ? AND created_at > ?').bind(ip, now - windowMs).first();
+  if (row && row.c >= 5) return false;
+  await env.DB.prepare('INSERT INTO login_attempts (ip, created_at) VALUES (?, ?)').bind(ip, now).run();
+  return true;
+}
+
+function clientIp(request) {
+  return request.headers.get('CF-Connecting-IP') || request.headers.get('x-forwarded-for') || 'unknown';
+}
+
+async function readJson(request) {
+  try {
+    return await request.json();
+  } catch {
+    return null;
+  }
+}
+
+function newId() {
+  return crypto.randomUUID();
+}
+
+function newToken() {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return Array.from(bytes).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function handleApi(request, env, url) {
+  const method = request.method;
+  const path = url.pathname;
+  const clearCookie = 'session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0';
+
+  // Admin setup
+  if (path === '/api/admin/setup' && method === 'POST') {
+    const body = await readJson(request);
+    if (!body || !body.token || !body.password) return json({ error: 'Ma\'lumot to\'liq emas' }, 400);
+    if (!env.ADMIN_SETUP_TOKEN || body.token !== env.ADMIN_SETUP_TOKEN) return json({ error: 'Token noto\'g\'ri' }, 403);
+    const existing = await env.DB.prepare("SELECT value FROM admin_settings WHERE key = 'admin_password_hash'").first();
+    if (existing) return json({ error: 'Admin allaqachon sozlangan' }, 400);
+    if (String(body.password).length < 6) return json({ error: 'Parol kamida 6 belgi' }, 400);
+    const hash = await hashPassword(body.password);
+    await env.DB.prepare("INSERT INTO admin_settings (key, value) VALUES ('admin_password_hash', ?)").bind(hash).run();
+    return json({ ok: true });
+  }
+
+  // Admin login
+  if (path === '/api/admin/login' && method === 'POST') {
+    const ip = clientIp(request);
+    if (!(await checkRateLimit(env, ip))) return json({ error: 'Juda ko\'p urinish. 15 daqiqadan keyin qayta urinib ko\'ring.' }, 429);
+    const body = await readJson(request);
+    const adminId = env.ADMIN_ID || 'admin';
+    if (!body || body.login_id !== adminId) return json({ error: 'ID yoki parol noto\'g\'ri' }, 401);
+    let hash = env.ADMIN_PASSWORD_HASH || null;
+    const row = await env.DB.prepare("SELECT value FROM admin_settings WHERE key = 'admin_password_hash'").first();
+    if (row) hash = row.value;
+    if (!hash) return json({ error: 'Admin sozlanmagan' }, 401);
+    if (!(await verifyPassword(body.password, hash))) return json({ error: 'ID yoki parol noto\'g\'ri' }, 401);
+    const cookie = await makeSessionCookie(env, { role: 'admin', userId: adminId });
+    return json({ ok: true, id: adminId }, 200, { 'Set-Cookie': cookie });
+  }
+
+  // Admin logout
+  if (path === '/api/admin/logout' && method === 'POST') {
+    return json({ ok: true }, 200, { 'Set-Cookie': clearCookie });
+  }
+
+  // Admin me
+  if (path === '/api/admin/me' && method === 'GET') {
+    const sess = await getSession(request, env);
+    if (!sess || sess.role !== 'admin') return json({ error: 'Ruxsat yo\'q' }, 401);
+    return json({ id: sess.userId });
+  }
+
+  // Admin stats
+  if (path === '/api/admin/stats' && method === 'GET') {
+    const sess = await getSession(request, env);
+    if (!sess || sess.role !== 'admin') return json({ error: 'Ruxsat yo\'q' }, 401);
+    const teachers = await env.DB.prepare('SELECT COUNT(*) AS c FROM teachers').first();
+    const classes = await env.DB.prepare('SELECT COUNT(*) AS c FROM classes').first();
+    const students = await env.DB.prepare('SELECT COUNT(*) AS c FROM students').first();
+    const activity = await env.DB.prepare('SELECT COUNT(*) AS c FROM student_activity').first();
+    return json({
+      teachers: teachers.c,
+      classes: classes.c,
+      students: students.c,
+      activity: activity.c
+    });
+  }
+
+  // Admin teachers list
+  if (path === '/api/admin/teachers' && method === 'GET') {
+    const sess = await getSession(request, env);
+    if (!sess || sess.role !== 'admin') return json({ error: 'Ruxsat yo\'q' }, 401);
+    const res = await env.DB.prepare(`SELECT t.id, t.login_id, t.name, t.active, t.created_at,
+      (SELECT COUNT(*) FROM classes c WHERE c.teacher_id = t.id) AS class_count,
+      (SELECT COUNT(*) FROM students s WHERE s.teacher_id = t.id) AS student_count
+      FROM teachers t ORDER BY t.created_at DESC`).all();
+    return json({ teachers: res.results || [] });
+  }
+
+  // Create teacher
+  if (path === '/api/admin/teachers' && method === 'POST') {
+    const sess = await getSession(request, env);
+    if (!sess || sess.role !== 'admin') return json({ error: 'Ruxsat yo\'q' }, 401);
+    const body = await readJson(request);
+    if (!body || !body.login_id || !body.name || !body.password) return json({ error: 'Ma\'lumot to\'liq emas' }, 400);
+    if (String(body.password).length < 6) return json({ error: 'Parol kamida 6 belgi' }, 400);
+    const existing = await env.DB.prepare('SELECT id FROM teachers WHERE login_id = ?').bind(body.login_id).first();
+    if (existing) return json({ error: 'Bu ID allaqachon mavjud' }, 409);
+    const id = newId();
+    const hash = await hashPassword(body.password);
+    await env.DB.prepare('INSERT INTO teachers (id, login_id, password_hash, name, active, created_at) VALUES (?,?,?,?,1,?)').bind(id, body.login_id, hash, body.name, Date.now()).run();
+    return json({ id, login_id: body.login_id, name: body.name });
+  }
+
+  // Teacher detail / update / delete
+  const teacherMatch = path.match(/^\/api\/admin\/teachers\/([^/]+)$/);
+  if (teacherMatch) {
+    const tid = decodeURIComponent(teacherMatch[1]);
+    const sess = await getSession(request, env);
+    if (!sess || sess.role !== 'admin') return json({ error: 'Ruxsat yo\'q' }, 401);
+    if (method === 'GET') {
+      const t = await env.DB.prepare('SELECT id, login_id, name, active, created_at FROM teachers WHERE id = ?').bind(tid).first();
+      if (!t) return json({ error: 'Topilmadi' }, 404);
+      const classes = await env.DB.prepare('SELECT id, name, year, created_at FROM classes WHERE teacher_id = ?').bind(tid).all();
+      const students = await env.DB.prepare('SELECT id, first_name, last_name, year, class_id, join_token, created_at, last_seen_at FROM students WHERE teacher_id = ?').bind(tid).all();
+      return json({ teacher: t, classes: classes.results || [], students: students.results || [] });
+    }
+    if (method === 'PATCH') {
+      const body = await readJson(request);
+      if (typeof body?.active === 'boolean') {
+        await env.DB.prepare('UPDATE teachers SET active = ? WHERE id = ?').bind(body.active ? 1 : 0, tid).run();
+      }
+      if (body?.name) {
+        await env.DB.prepare('UPDATE teachers SET name = ? WHERE id = ?').bind(body.name, tid).run();
+      }
+      return json({ ok: true });
+    }
+    if (method === 'DELETE') {
+      await env.DB.prepare('DELETE FROM teachers WHERE id = ?').bind(tid).run();
+      return json({ ok: true });
+    }
+  }
+
+  // Reset teacher password
+  const resetMatch = path.match(/^\/api\/admin\/teachers\/([^/]+)\/reset-password$/);
+  if (resetMatch && method === 'POST') {
+    const sess = await getSession(request, env);
+    if (!sess || sess.role !== 'admin') return json({ error: 'Ruxsat yo\'q' }, 401);
+    const tid = decodeURIComponent(resetMatch[1]);
+    const body = await readJson(request);
+    if (!body?.password || String(body.password).length < 6) return json({ error: 'Parol kamida 6 belgi' }, 400);
+    const hash = await hashPassword(body.password);
+    await env.DB.prepare('UPDATE teachers SET password_hash = ? WHERE id = ?').bind(hash, tid).run();
+    return json({ ok: true });
+  }
+
+  // Admin students list
+  if (path === '/api/admin/students' && method === 'GET') {
+    const sess = await getSession(request, env);
+    if (!sess || sess.role !== 'admin') return json({ error: 'Ruxsat yo\'q' }, 401);
+    const teacherId = url.searchParams.get('teacher_id');
+    let q = 'SELECT s.id, s.first_name, s.last_name, s.year, s.class_id, s.teacher_id, s.created_at, s.last_seen_at, t.name AS teacher_name FROM students s LEFT JOIN teachers t ON t.id = s.teacher_id';
+    const binds = [];
+    if (teacherId) { q += ' WHERE s.teacher_id = ?'; binds.push(teacherId); }
+    q += ' ORDER BY s.created_at DESC';
+    const stmt = env.DB.prepare(q);
+    const res = binds.length ? await stmt.bind(...binds).all() : await stmt.all();
+    return json({ students: res.results || [] });
+  }
+
+  // Admin student activity
+  const adminActMatch = path.match(/^\/api\/admin\/students\/([^/]+)\/activity$/);
+  if (adminActMatch && method === 'GET') {
+    const sess = await getSession(request, env);
+    if (!sess || sess.role !== 'admin') return json({ error: 'Ruxsat yo\'q' }, 401);
+    const sid = decodeURIComponent(adminActMatch[1]);
+    const res = await env.DB.prepare('SELECT id, kind, detail, score, created_at FROM student_activity WHERE student_id = ? ORDER BY created_at DESC LIMIT 200').bind(sid).all();
+    return json({ activity: res.results || [] });
+  }
+
+  // Teacher login
+  if (path === '/api/teacher/login' && method === 'POST') {
+    const ip = clientIp(request);
+    if (!(await checkRateLimit(env, ip))) return json({ error: 'Juda ko\'p urinish. 15 daqiqadan keyin qayta urinib ko\'ring.' }, 429);
+    const body = await readJson(request);
+    if (!body || !body.login_id || !body.password) return json({ error: 'Ma\'lumot to\'liq emas' }, 400);
+    const t = await env.DB.prepare('SELECT id, password_hash, name, active FROM teachers WHERE login_id = ?').bind(body.login_id).first();
+    if (!t) return json({ error: 'ID yoki parol noto\'g\'ri' }, 401);
+    if (!t.active) return json({ error: 'Hisob o\'chirilgan' }, 403);
+    if (!(await verifyPassword(body.password, t.password_hash))) return json({ error: 'ID yoki parol noto\'g\'ri' }, 401);
+    const cookie = await makeSessionCookie(env, { role: 'teacher', userId: t.id });
+    return json({ ok: true, id: t.id, name: t.name }, 200, { 'Set-Cookie': cookie });
+  }
+
+  // Teacher logout
+  if (path === '/api/teacher/logout' && method === 'POST') {
+    return json({ ok: true }, 200, { 'Set-Cookie': clearCookie });
+  }
+
+  // Teacher me
+  if (path === '/api/teacher/me' && method === 'GET') {
+    const sess = await getSession(request, env);
+    if (!sess || sess.role !== 'teacher') return json({ error: 'Ruxsat yo\'q' }, 401);
+    const t = await env.DB.prepare('SELECT id, login_id, name, active FROM teachers WHERE id = ?').bind(sess.userId).first();
+    if (!t || !t.active) return json({ error: 'Ruxsat yo\'q' }, 401);
+    return json({ id: t.id, login_id: t.login_id, name: t.name });
+  }
+
+  // Teacher classes
+  if (path === '/api/teacher/classes' && method === 'GET') {
+    const sess = await getSession(request, env);
+    if (!sess || sess.role !== 'teacher') return json({ error: 'Ruxsat yo\'q' }, 401);
+    const res = await env.DB.prepare('SELECT id, name, year, created_at FROM classes WHERE teacher_id = ? ORDER BY created_at DESC').bind(sess.userId).all();
+    return json({ classes: res.results || [] });
+  }
+  if (path === '/api/teacher/classes' && method === 'POST') {
+    const sess = await getSession(request, env);
+    if (!sess || sess.role !== 'teacher') return json({ error: 'Ruxsat yo\'q' }, 401);
+    const body = await readJson(request);
+    if (!body || !body.name) return json({ error: 'Sinf nomi kerak' }, 400);
+    const id = newId();
+    await env.DB.prepare('INSERT INTO classes (id, teacher_id, name, year, created_at) VALUES (?,?,?,?,?)').bind(id, sess.userId, body.name, body.year || null, Date.now()).run();
+    return json({ id, name: body.name, year: body.year || null });
+  }
+
+  const classDelMatch = path.match(/^\/api\/teacher\/classes\/([^/]+)$/);
+  if (classDelMatch && method === 'DELETE') {
+    const sess = await getSession(request, env);
+    if (!sess || sess.role !== 'teacher') return json({ error: 'Ruxsat yo\'q' }, 401);
+    const cid = decodeURIComponent(classDelMatch[1]);
+    await env.DB.prepare('DELETE FROM classes WHERE id = ? AND teacher_id = ?').bind(cid, sess.userId).run();
+    return json({ ok: true });
+  }
+
+  // Teacher students
+  if (path === '/api/teacher/students' && method === 'GET') {
+    const sess = await getSession(request, env);
+    if (!sess || sess.role !== 'teacher') return json({ error: 'Ruxsat yo\'q' }, 401);
+    const classId = url.searchParams.get('class_id');
+    let q = 'SELECT id, first_name, last_name, year, class_id, join_token, created_at, last_seen_at FROM students WHERE teacher_id = ?';
+    const binds = [sess.userId];
+    if (classId) { q += ' AND class_id = ?'; binds.push(classId); }
+    q += ' ORDER BY created_at DESC';
+    const res = await env.DB.prepare(q).bind(...binds).all();
+    return json({ students: res.results || [] });
+  }
+  if (path === '/api/teacher/students' && method === 'POST') {
+    const sess = await getSession(request, env);
+    if (!sess || sess.role !== 'teacher') return json({ error: 'Ruxsat yo\'q' }, 401);
+    const body = await readJson(request);
+    if (!body || !body.first_name || !body.last_name) return json({ error: 'Ism va familiya kerak' }, 400);
+    const id = newId();
+    const token = newToken();
+    await env.DB.prepare('INSERT INTO students (id, teacher_id, class_id, first_name, last_name, year, join_token, created_at) VALUES (?,?,?,?,?,?,?,?)').bind(id, sess.userId, body.class_id || null, body.first_name, body.last_name, body.year || null, token, Date.now()).run();
+    return json({ id, first_name: body.first_name, last_name: body.last_name, year: body.year || null, class_id: body.class_id || null, join_token: token });
+  }
+
+  const teacherStudentMatch = path.match(/^\/api\/teacher\/students\/([^/]+)$/);
+  if (teacherStudentMatch && method === 'GET') {
+    const sess = await getSession(request, env);
+    if (!sess || sess.role !== 'teacher') return json({ error: 'Ruxsat yo\'q' }, 401);
+    const sid = decodeURIComponent(teacherStudentMatch[1]);
+    const s = await env.DB.prepare('SELECT id, first_name, last_name, year, class_id, join_token, created_at, last_seen_at FROM students WHERE id = ? AND teacher_id = ?').bind(sid, sess.userId).first();
+    if (!s) return json({ error: 'Topilmadi' }, 404);
+    return json({ student: s });
+  }
+
+  const teacherActMatch = path.match(/^\/api\/teacher\/students\/([^/]+)\/activity$/);
+  if (teacherActMatch && method === 'GET') {
+    const sess = await getSession(request, env);
+    if (!sess || sess.role !== 'teacher') return json({ error: 'Ruxsat yo\'q' }, 401);
+    const sid = decodeURIComponent(teacherActMatch[1]);
+    const own = await env.DB.prepare('SELECT id FROM students WHERE id = ? AND teacher_id = ?').bind(sid, sess.userId).first();
+    if (!own) return json({ error: 'Ruxsat yo\'q' }, 403);
+    const res = await env.DB.prepare('SELECT id, kind, detail, score, created_at FROM student_activity WHERE student_id = ? ORDER BY created_at DESC LIMIT 200').bind(sid).all();
+    return json({ activity: res.results || [] });
+  }
+
+  // Student enter
+  if (path === '/api/student/enter' && method === 'POST') {
+    const body = await readJson(request);
+    const token = body?.token || url.searchParams.get('token');
+    if (!token) return json({ error: 'Token kerak' }, 400);
+    const s = await env.DB.prepare('SELECT id, first_name, last_name, year, teacher_id FROM students WHERE join_token = ?').bind(token).first();
+    if (!s) return json({ error: 'Havola noto\'g\'ri yoki eskirgan' }, 404);
+    await env.DB.prepare('UPDATE students SET last_seen_at = ? WHERE id = ?').bind(Date.now(), s.id).run();
+    const cookie = await makeSessionCookie(env, { role: 'student', studentId: s.id });
+    const teacher = await env.DB.prepare('SELECT name FROM teachers WHERE id = ?').bind(s.teacher_id).first();
+    return json({ ok: true, student: { id: s.id, first_name: s.first_name, last_name: s.last_name, year: s.year }, teacher_name: teacher?.name || null }, 200, { 'Set-Cookie': cookie });
+  }
+
+  // Student me
+  if (path === '/api/student/me' && method === 'GET') {
+    const sess = await getSession(request, env);
+    if (!sess || sess.role !== 'student') return json({ error: 'Ruxsat yo\'q' }, 401);
+    const s = await env.DB.prepare('SELECT id, first_name, last_name, year, teacher_id FROM students WHERE id = ?').bind(sess.studentId).first();
+    if (!s) return json({ error: 'Topilmadi' }, 404);
+    const teacher = await env.DB.prepare('SELECT name FROM teachers WHERE id = ?').bind(s.teacher_id).first();
+    return json({ student: { id: s.id, first_name: s.first_name, last_name: s.last_name, year: s.year }, teacher_name: teacher?.name || null });
+  }
+
+  // Student activity record
+  if (path === '/api/student/activity' && method === 'POST') {
+    const sess = await getSession(request, env);
+    if (!sess || sess.role !== 'student') return json({ error: 'Ruxsat yo\'q' }, 401);
+    const body = await readJson(request);
+    if (!body || !body.kind) return json({ error: 'kind kerak' }, 400);
+    await env.DB.prepare('INSERT INTO student_activity (student_id, kind, detail, score, created_at) VALUES (?,?,?,?,?)').bind(sess.studentId, body.kind, body.detail || null, typeof body.score === 'number' ? body.score : null, Date.now()).run();
+    await env.DB.prepare('UPDATE students SET last_seen_at = ? WHERE id = ?').bind(Date.now(), sess.studentId).run();
+    return json({ ok: true });
+  }
+
+  // Student leave
+  if (path === '/api/student/leave' && method === 'POST') {
+    return json({ ok: true }, 200, { 'Set-Cookie': clearCookie });
+  }
+
+  return json({ error: 'Topilmadi' }, 404);
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === '/api/ai') {
       return handleAi(request, env);
     }
+    if (url.pathname.startsWith('/api/')) {
+      await initDb(env);
+      return handleApi(request, env, url);
+    }
     return env.ASSETS.fetch(request);
-  },
+  }
 };
