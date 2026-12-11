@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 const Lab = lazy(() => import('./pages/Lab'));
 const Builder = lazy(() => import('./pages/Builder'));
 const Problems = lazy(() => import('./pages/Problems'));
+const Lessons = lazy(() => import('./pages/Lessons'));
 const Formulas = lazy(() => import('./pages/Formulas'));
 const Projection = lazy(() => import('./pages/Projection'));
 const Coordinates = lazy(() => import('./pages/Coordinates'));
@@ -40,7 +41,7 @@ class ErrorBoundary extends React.Component<{ children: React.ReactNode }, { err
   }
 }
 
-type PageId = 'lab' | 'projection' | 'coords' | 'slicer' | 'ai' | 'builder' | 'problems' | 'formulas' | 'exotic';
+type PageId = 'lab' | 'projection' | 'coords' | 'slicer' | 'ai' | 'builder' | 'problems' | 'lessons' | 'formulas' | 'exotic';
 
 interface NavEntry {
   id: PageId;
@@ -124,6 +125,18 @@ const NAV: NavEntry[] = [
       <svg viewBox="0 0 24 24" className="h-[18px] w-[18px]" fill="none" stroke="currentColor" strokeWidth="1.6">
         <path d="M4 17l6-10 4 6 2-3 4 7H4z" strokeLinejoin="round" />
         <path d="M14 5v4M12 7h4" strokeLinecap="round" />
+      </svg>
+    )
+  },
+  {
+    id: 'lessons',
+    label: 'Darslar',
+    short: 'Dars',
+    Comp: Lessons,
+    icon: (
+      <svg viewBox="0 0 24 24" className="h-[18px] w-[18px]" fill="none" stroke="currentColor" strokeWidth="1.6">
+        <path d="M4 5h16v14H4z" strokeLinejoin="round" />
+        <path d="M8 9h8M8 13h5" strokeLinecap="round" opacity="0.7" />
       </svg>
     )
   },
