@@ -1,141 +1,200 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Scene3D from '../components/Scene3D';
-import { Btn, Glass, PanelTitle, Slider } from '../components/ui';
+import { Btn, Glass, PanelTitle } from '../components/ui';
 import { fmt } from '../lib/format';
-import { V3 } from '../lib/vec';
-import { Plane } from '../lib/section';
-import {
-  distance, planeFromEquation, planeEquation, pointPlaneDistance, pointPlaneFoot,
-  planesAngle, linePlaneIntersection, lineFromPoints, linePlaneAngle, planeThroughPoints
-} from '../lib/coords';
+import { askGeometryAi, type ChatTurn, type AskResult } from '../lib/ai';
+import { sendToLab } from '../lib/labBridge';
+import { buildSolid } from '../lib/solids';
+import { computeSection } from '../lib/section';
+import { planeFromAngles } from '../lib/section';
 
-export default function Coordinates() {
-  const [p1, setP1] = useState<V3>([2, 1, 0]);
-  const [p2, setP2] = useState<V3>([0, 3, 1]);
-  const [p3, setP3] = useState<V3>([-1, 0, 2]);
-  const [pa, setPa] = useState({ a: 1, b: 0, c: 0, d: 0 });
-  const [pb, setPb] = useState({ a: 0, b: 1, c: 0, d: 0 });
+export default function GeometryAI() {
+  const [messages, setMessages] = useState<{ role: 'user' | 'assistant'; content: string; result?: AskResult }[]>([]);
+  const [input, setInput] = useState('');
+  const [image, setImage] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const bottomRef = useRef<HTMLDivElement>(null);
 
-  const planeA = useMemo(() => planeFromEquation(pa.a, pa.b, pa.c, pa.d), [pa]);
-  const planeB = useMemo(() => planeFromEquation(pb.a, pb.b, pb.c, pb.d), [pb]);
-  const pThrough = useMemo(() => planeThroughPoints([p1, p2, p3]), [p1, p2, p3]);
-  const line = useMemo(() => lineFromPoints(p1, p2), [p1, p2]);
-  const foot = useMemo(() => (planeA ? pointPlaneFoot(planeA, p1) : null), [planeA, p1]);
-  const inter = useMemo(() => (planeA && line ? linePlaneIntersection(line, planeA) : null), [planeA, line]);
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages, loading]);
 
-  const setPt = (cur: V3, set: (v: V3) => void, idx: number, val: number) => {
-    const next: V3 = [...cur] as V3; next[idx] = val; set(next);
+  const handleImage = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    const r = new FileReader();
+    r.onload = () => setImage(String(r.result));
+    r.readAsDataURL(f);
   };
 
-  const points = [
-    { p: p1, label: 'P1', color: '#fb7185', size: 0.06 },
-    { p: p2, label: 'P2', color: '#22d3ee', size: 0.06 },
-    { p: p3, label: 'P3', color: '#a78bfa', size: 0.06 }
-  ];
-  if (foot) points.push({ p: foot, label: 'foot', color: '#34d399', size: 0.05 });
-  if (inter) points.push({ p: inter, label: '∩', color: '#fbbf24', size: 0.06 });
+  const send = async () => {
+    const text = input.trim();
+    if (!text && !image) return;
+    const turns: ChatTurn[] = [...messages.map((m) => ({ role: m.role, content: m.content })), { role: 'user', content: text || 'Rasmni tahlil qil' }];
+    setMessages((m) => [...m, { role: 'user', content: text || '(rasm)' }]);
+    setInput('');
+    const img = image;
+    setImage(null);
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await askGeometryAi(turns, img);
+      setMessages((m) => [...m, { role: 'assistant', content: res.payload.reply, result: res }]);
+    } catch (e: any) {
+      setError(e?.message || 'Xatolik');
+    } finally {
+      setLoading(false);
+    }
+  };
 
-  const segments = [{ a: p1, b: p2, color: '#fbbf24' }];
-  const planes = [];
-  if (planeA) planes.push({ plane: planeA, color: '#66e3ff', size: 6 });
-  if (planeB) planes.push({ plane: planeB, color: '#a78bfa', size: 6 });
-  if (pThrough) planes.push({ plane: pThrough, color: '#34d399', size: 6 });
+  const lastResult = [...messages].reverse().find((m) => m.result)?.result;
+  const previewItem = lastResult?.payload.model
+    ? (() => {
+        const solid = buildSolid(lastResult.payload.model!.kind, lastResult.payload.model!.params);
+        const plane = lastResult.payload.section
+          ? planeFromAngles(lastResult.payload.section.theta, lastResult.payload.section.phi, lastResult.payload.section.offset)
+          : null;
+        const sections = plane ? computeSection(solid, plane) : [];
+        return { solid, plane, sections };
+      })()
+    : null;
 
   return (
-    <div className="grid gap-4 overflow-y-auto thin-scroll lg:grid-cols-[380px_1fr] lg:overflow-visible">
-      <Glass className="max-h-[calc(100dvh-160px)] space-y-4 overflow-auto p-4 touch-pan-y">
-        <PanelTitle>Koordinatalar</PanelTitle>
-        {(['P1', 'P2', 'P3'] as const).map((name, i) => {
-          const pt = i === 0 ? p1 : i === 1 ? p2 : p3;
-          const set = i === 0 ? setP1 : i === 1 ? setP2 : setP3;
-          return (
-            <div key={name} className="space-y-1">
-              <div className="label">{name}</div>
-              <div className="flex gap-1.5">
-                {[0, 1, 2].map((k) => (
-                  <input
-                    key={k}
-                    type="number"
-                    step={0.5}
-                    value={pt[k]}
-                    onChange={(e) => setPt(pt, set, k, Number(e.target.value))}
-                    className="w-full rounded-lg border border-white/10 bg-black/30 px-2 py-1 mono text-[12px]"
-                  />
-                ))}
+    <div className="grid gap-4 lg:grid-cols-[1fr_360px]">
+      <Glass className="flex h-[calc(100dvh-160px)] flex-col p-4">
+        <PanelTitle right={<Btn onClick={() => setMessages([])}>Yangi chat</Btn>}>Geometry AI</PanelTitle>
+        <div className="flex-1 space-y-3 overflow-auto pr-1">
+          {messages.length === 0 && (
+            <div className="text-center text-[12px] text-slate-500">
+              Masala yozing yoki rasm yuklang.
+            </div>
+          )}
+          {messages.map((m, i) => (
+            <div key={i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+              <div
+                className={`max-w-[88%] rounded-2xl px-3 py-2 text-[13px] ${
+                  m.role === 'user' ? 'bg-cyan-400/15 text-white' : 'bg-white/[0.05] text-slate-100'
+                }`}
+              >
+                <div className="whitespace-pre-wrap">{m.content}</div>
+                {m.result && (
+                  <div className="mt-2 space-y-2 text-[11px]">
+                    {m.result.payload.steps.length > 0 && (
+                      <details className="rounded-lg border border-white/[0.07] bg-black/25 p-2">
+                        <summary className="cursor-pointer text-cyan-200">Bosqichlar</summary>
+                        <ol className="ml-4 mt-1 list-decimal space-y-0.5">
+                          {m.result.payload.steps.map((s, j) => (
+                            <li key={j}>{s}</li>
+                          ))}
+                        </ol>
+                      </details>
+                    )}
+                    {m.result.payload.formulas.length > 0 && (
+                      <div className="rounded-lg border border-white/[0.07] bg-black/25 p-2">
+                        <div className="mb-1 text-cyan-200">Formulalar</div>
+                        {m.result.payload.formulas.map((f, j) => (
+                          <div key={j} className="mono">
+                            {f.label}: {f.formula}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {m.result.verification && (
+                      <div className="rounded-lg border border-white/[0.07] bg-black/25 p-2">
+                        <div className="text-cyan-200">Tekshiruv</div>
+                        <div>Shakl: {m.result.verification.shape}</div>
+                        <div>Yuzasi: {fmt(m.result.verification.area, 3)}</div>
+                        <div>Perimetr: {fmt(m.result.verification.perimeter, 3)}</div>
+                        {m.result.verification.matches !== null && (
+                          <div className={m.result.verification.matches ? 'text-emerald-300' : 'text-rose-300'}>
+                            {m.result.verification.matches
+                              ? 'AI javobiga mos'
+                              : `Farq ${fmt(m.result.verification.diffPct ?? 0, 1)}%`}
+                          </div>
+                        )}
+                        {m.result.payload.model && (
+                          <Btn
+                            className="mt-1"
+                            onClick={() =>
+                              sendToLab(
+                                {
+                                  kind: m.result!.payload.model!.kind,
+                                  params: m.result!.payload.model!.params,
+                                  planes: m.result!.payload.section ? [m.result!.payload.section] : [],
+                                  title: 'Geometry AI modeli'
+                                },
+                                (p) => {
+                                  if (p === 'lab') window.dispatchEvent(new CustomEvent('geonix:nav', { detail: 'lab' }));
+                                }
+                              )
+                            }
+                          >
+                            3D laboratoriyada ochish
+                          </Btn>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
-          );
-        })}
-        <div className="text-[12px] text-cyan-200">d(P1,P2) = {fmt(distance(p1, p2), 3)}</div>
-
-        <PanelTitle>Tekislik A: ax+by+cz=d</PanelTitle>
-        <div className="grid grid-cols-4 gap-1.5">
-          {(['a', 'b', 'c', 'd'] as const).map((k) => (
-            <input
-              key={k}
-              type="number"
-              step={0.5}
-              value={pa[k]}
-              onChange={(e) => setPa({ ...pa, [k]: Number(e.target.value) })}
-              className="rounded-lg border border-white/10 bg-black/30 px-2 py-1 mono text-[12px]"
-              placeholder={k}
-            />
           ))}
+          {loading && <div className="text-[12px] text-slate-400">AI javob yozmoqda...</div>}
+          {error && <div className="text-[12px] text-rose-300">{error}</div>}
+          <div ref={bottomRef} />
         </div>
-        {planeA && <div className="mono text-[12px] text-cyan-200">{planeEquation(planeA)}</div>}
-
-        <PanelTitle>Tekislik B</PanelTitle>
-        <div className="grid grid-cols-4 gap-1.5">
-          {(['a', 'b', 'c', 'd'] as const).map((k) => (
+        <div className="mt-3 space-y-2 border-t border-white/[0.07] pt-3">
+          {image && (
+            <div className="flex items-center gap-2">
+              <img src={image} alt="preview" className="h-14 rounded-lg" />
+              <Btn onClick={() => setImage(null)}>O‘chir</Btn>
+            </div>
+          )}
+          <div className="flex gap-2">
             <input
-              key={k}
-              type="number"
-              step={0.5}
-              value={pb[k]}
-              onChange={(e) => setPb({ ...pb, [k]: Number(e.target.value) })}
-              className="rounded-lg border border-white/10 bg-black/30 px-2 py-1 mono text-[12px]"
-              placeholder={k}
+              className="flex-1 rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-[13px]"
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  send();
+                }
+              }}
+              placeholder="Masala yozing..."
             />
-          ))}
-        </div>
-        {planeB && <div className="mono text-[12px] text-cyan-200">{planeEquation(planeB)}</div>}
-        {planeA && planeB && (
-          <div className="text-[12px] text-slate-300">Burchak: {fmt(planesAngle(planeA, planeB), 2)}°</div>
-        )}
-        {planeA && <div className="text-[12px] text-slate-300">d(P1,A) = {fmt(pointPlaneDistance(planeA, p1), 3)}</div>}
-
-        <PanelTitle>3 nuqta orqali tekislik</PanelTitle>
-        <div className="mono text-[12px] text-cyan-200">
-          {pThrough ? planeEquation(pThrough) : 'nuqtalar kollinear'}
-        </div>
-
-        <PanelTitle>To‘g‘ri chiziq va tekislik</PanelTitle>
-        <div className="text-[12px] text-slate-300">chiziq: P1→P2</div>
-        {inter ? (
-          <div className="mono text-[12px] text-cyan-200">
-            Kesishish: ({inter.map((v) => v.toFixed(2)).join(', ')})
+            <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={handleImage} />
+            <Btn onClick={() => fileRef.current?.click()}>Rasm</Btn>
+            <Btn primary onClick={send} disabled={loading}>
+              Yuborish
+            </Btn>
           </div>
-        ) : (
-          <div className="text-[12px] text-rose-300">parallel yoki yo‘q</div>
-        )}
-        {planeA && line && (
-          <div className="text-[12px] text-slate-300">burchak: {fmt(linePlaneAngle(line, planeA), 2)}°</div>
-        )}
-        {foot && (
-          <div className="mono text-[12px] text-slate-300">
-            proyeksiya: ({foot.map((v) => v.toFixed(2)).join(', ')})
-          </div>
-        )}
+        </div>
       </Glass>
-      <Glass className="min-h-[320px] overflow-hidden p-2 lg:h-[calc(100dvh-160px)]">
-        <Scene3D
-          items={[]}
-          points={points}
-          segments={segments}
-          planes={planes}
-          showAxes
-          view="free"
-        />
+      <Glass className="overflow-hidden p-2">
+        {previewItem ? (
+          <Scene3D
+            items={[
+              {
+                id: 'ai',
+                solid: previewItem.solid,
+                color: '#22d3ee',
+                planeList: previewItem.plane
+                  ? [{ plane: previewItem.plane, color: '#a78bfa', size: Math.max(4, previewItem.solid.radius + 1) }]
+                  : [],
+                showPlane: !!previewItem.plane,
+                section: previewItem.sections
+              }
+            ]}
+            view="free"
+          />
+        ) : (
+          <div className="flex h-full items-center justify-center text-[12px] text-slate-500">
+            AI javobi 3D model bilan birga shu yerda ko‘rinadi.
+          </div>
+        )}
       </Glass>
     </div>
   );
