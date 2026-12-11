@@ -31,7 +31,6 @@ export interface SceneSegment {
   a: V3;
   b: V3;
   color?: string;
-  /** dashed is not drawn (WebGL basic line); kept for API clarity */
   width?: number;
 }
 
@@ -51,7 +50,6 @@ export interface SceneItem {
   position?: V3;
   rotation?: V3;
   dims?: string;
-  /** custom geometry, e.g. one slice layer */
   mesh?: THREE.BufferGeometry | null;
   meshOpacity?: number;
   meshColor?: string;
@@ -71,6 +69,8 @@ interface Props {
   meshes?: { id: string; geometry: THREE.BufferGeometry; color: string; opacity?: number }[];
   onPick?: (p: V3) => void;
   glRef?: MutableRefObject<THREE.WebGLRenderer | null>;
+  cameraState?: { position: [number, number, number]; target: [number, number, number]; zoom: number } | null;
+  cameraStateRef?: MutableRefObject<{ position: [number, number, number]; target: [number, number, number]; zoom: number } | null>;
   className?: string;
   overlay?: React.ReactNode;
 }
@@ -457,12 +457,29 @@ function Axes({ size }: { size: number }) {
   );
 }
 
-function CameraController({ radius, view, ortho }: { radius: number; view: CameraView; ortho?: boolean }) {
+function CameraController({ radius, view, ortho, initialCamera }: { radius: number; view: CameraView; ortho?: boolean; initialCamera?: { position: [number, number, number]; target: [number, number, number]; zoom: number } | null }) {
   const { camera, size } = useThree();
   const controls = useThree((s) => s.controls) as { target: THREE.Vector3; update: () => void } | null;
   const radiusRef = useRef(radius);
+  const appliedRef = useRef(false);
   radiusRef.current = radius;
   useEffect(() => {
+    if (initialCamera && !appliedRef.current) {
+      appliedRef.current = true;
+      camera.position.set(initialCamera.position[0], initialCamera.position[1], initialCamera.position[2]);
+      camera.up.set(0, 1, 0);
+      if ((camera as THREE.OrthographicCamera).isOrthographicCamera && initialCamera.zoom) {
+        const oc = camera as THREE.OrthographicCamera;
+        oc.zoom = initialCamera.zoom;
+        oc.updateProjectionMatrix();
+      }
+      camera.lookAt(initialCamera.target[0], initialCamera.target[1], initialCamera.target[2]);
+      if (controls) {
+        controls.target.set(initialCamera.target[0], initialCamera.target[1], initialCamera.target[2]);
+        controls.update();
+      }
+      return;
+    }
     const r = radiusRef.current;
     const d = Math.max(3.4, r * 3.6);
     const pos: V3 =
@@ -485,7 +502,50 @@ function CameraController({ radius, view, ortho }: { radius: number; view: Camer
       controls.target.set(0, 0, 0);
       controls.update();
     }
-  }, [view, camera, controls, ortho, size.height]);
+  }, [view, camera, controls, ortho, size.height, initialCamera]);
+  return null;
+}
+
+function InitialCamera({ cameraState }: { cameraState?: { position: [number, number, number]; target: [number, number, number]; zoom: number } | null }) {
+  const { camera } = useThree();
+  const controls = useThree((s) => s.controls) as { target: THREE.Vector3; update: () => void } | null;
+  const applied = useRef(false);
+  useEffect(() => {
+    if (applied.current || !cameraState) return;
+    applied.current = true;
+    camera.position.set(cameraState.position[0], cameraState.position[1], cameraState.position[2]);
+    camera.up.set(0, 1, 0);
+    if ((camera as THREE.OrthographicCamera).isOrthographicCamera && cameraState.zoom) {
+      const oc = camera as THREE.OrthographicCamera;
+      oc.zoom = cameraState.zoom;
+      oc.updateProjectionMatrix();
+    }
+    camera.lookAt(cameraState.target[0], cameraState.target[1], cameraState.target[2]);
+    if (controls) {
+      controls.target.set(cameraState.target[0], cameraState.target[1], cameraState.target[2]);
+      controls.update();
+    }
+  }, [camera, controls, cameraState]);
+  return null;
+}
+
+function CameraReporter({ cameraStateRef }: { cameraStateRef?: MutableRefObject<{ position: [number, number, number]; target: [number, number, number]; zoom: number } | null> }) {
+  const { camera } = useThree();
+  const controls = useThree((s) => s.controls) as { target: THREE.Vector3; update: () => void } | null;
+  useEffect(() => {
+    if (!cameraStateRef) return;
+    const write = () => {
+      cameraStateRef.current = {
+        position: [camera.position.x, camera.position.y, camera.position.z],
+        target: controls ? [controls.target.x, controls.target.y, controls.target.z] : [0, 0, 0],
+        zoom: (camera as THREE.OrthographicCamera).isOrthographicCamera ? (camera as THREE.OrthographicCamera).zoom : 1
+      };
+    };
+    write();
+    const onChange = () => write();
+    (controls as any)?.addEventListener?.('change', onChange);
+    return () => (controls as any)?.removeEventListener?.('change', onChange);
+  }, [camera, controls, cameraStateRef]);
   return null;
 }
 
@@ -510,6 +570,8 @@ export default function Scene3D({
   meshes,
   onPick,
   glRef,
+  cameraState,
+  cameraStateRef,
   className = '',
   overlay
 }: Props) {
@@ -563,7 +625,8 @@ export default function Scene3D({
         <directionalLight position={[8, 12, 9]} intensity={2.1} color="#e6f8ff" />
         <directionalLight position={[-9, -3, -8]} intensity={1.15} color="#8b7cff" />
         <pointLight position={[0, -8, 2]} intensity={1.4} color="#25d6ff" distance={40} />
-        <CameraController radius={radius} view={view} ortho={ortho} />
+        <CameraController radius={radius} view={view} ortho={ortho} initialCamera={cameraState} />
+        <CameraReporter cameraStateRef={cameraStateRef} />
         <GlBridge glRef={glRef} />
         {items.map((it) => (
           <ItemView key={it.id} item={it} onPick={onPick} />
