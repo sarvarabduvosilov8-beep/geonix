@@ -427,7 +427,7 @@ async function handleApi(request, env, url) {
     if (!(await checkRateLimit(env, ip))) return json({ error: 'Juda ko\'p urinish. 15 daqiqadan keyin qayta urinib ko\'ring.' }, 429);
     const body = await readJson(request);
     if (!body || !body.login_id || !body.password) return json({ error: 'Ma\'lumot to\'liq emas' }, 400);
-    const t = await env.DB.prepare('SELECT id, password_hash, name, active FROM teachers WHERE id = ?').bind(body.login_id).first();
+    const t = await env.DB.prepare('SELECT id, password_hash, name, active FROM teachers WHERE login_id = ?').bind(body.login_id).first();
     if (!t) return json({ error: 'ID yoki parol noto\'g\'ri' }, 401);
     if (!t.active) return json({ error: 'Hisob o\'chirilgan' }, 403);
     if (!(await verifyPassword(body.password, t.password_hash))) return json({ error: 'ID yoki parol noto\'g\'ri' }, 401);
@@ -736,9 +736,28 @@ async function handleApi(request, env, url) {
   return json({ error: 'Topilmadi' }, 404);
 }
 
+const SITE_URL = 'https://geonix.freebuff.site';
+const ROBOTS_TXT = `User-agent: *\nAllow: /\nSitemap: ${SITE_URL}/sitemap.xml\n`;
+const SITEMAP_XML = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url><loc>${SITE_URL}/</loc></url>\n  <url><loc>${SITE_URL}/exotic</loc></url>\n  <url><loc>${SITE_URL}/problems</loc></url>\n  <url><loc>${SITE_URL}/lessons</loc></url>\n  <url><loc>${SITE_URL}/games</loc></url>\n  <url><loc>${SITE_URL}/lab</loc></url>\n  <url><loc>${SITE_URL}/admin</loc></url>\n  <url><loc>${SITE_URL}/teacher</loc></url>\n</urlset>\n`;
+
+function isAppRoute(pathname) {
+  const p = pathname.replace(/\/+$/, '') || '/';
+  if (p === '/' || p === '/exotic' || p === '/problems' || p === '/lessons' || p === '/games' || p === '/lab' || p === '/admin' || p === '/teacher') return true;
+  if (p.startsWith('/s/')) return true;
+  return false;
+}
+
+const NOT_FOUND_HTML = `<!doctype html><html lang="uz"><head><meta charset="utf-8"><title>404 — GEONIX</title></head><body style="font-family:sans-serif;background:#05070d;color:#e2e8f0;display:flex;align-items:center;justify-content:center;height:100vh;margin:0"><div style="text-align:center"><h1>404</h1><p>Sahifa topilmadi.</p><p><a href="/" style="color:#22d3ee">Bosh sahifaga</a></p></div></body></html>`;
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === '/robots.txt') {
+      return new Response(ROBOTS_TXT, { status: 200, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+    }
+    if (url.pathname === '/sitemap.xml') {
+      return new Response(SITEMAP_XML, { status: 200, headers: { 'Content-Type': 'application/xml; charset=utf-8' } });
+    }
     if (url.pathname === '/api/ai') {
       return handleAi(request, env);
     }
@@ -746,6 +765,15 @@ export default {
       await initDb(env);
       return handleApi(request, env, url);
     }
-    return env.ASSETS.fetch(request);
+    if (isAppRoute(url.pathname)) {
+      const indexReq = new Request(new URL('/index.html', request.url), { method: 'GET' });
+      const res = await env.ASSETS.fetch(indexReq);
+      return new Response(res.body, { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+    }
+    const res = await env.ASSETS.fetch(request);
+    if (res.status === 404) {
+      return new Response(NOT_FOUND_HTML, { status: 404, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+    }
+    return res;
   }
 };
