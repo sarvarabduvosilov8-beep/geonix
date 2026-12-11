@@ -128,12 +128,14 @@ export function catenoidGeometry(a: number, uSteps: number, vSteps: number) {
 export function stellatedDodecahedronGeometry(scale: number, height: number): THREE.BufferGeometry {
   const base = new THREE.DodecahedronGeometry(scale, 0);
   const pos = base.attributes.position as THREE.BufferAttribute;
-  const idx = base.index as THREE.BufferAttribute;
-  const triCount = idx.count / 3;
+  const idx = base.index as THREE.BufferAttribute | null;
+  const triCount = idx ? idx.count / 3 : pos.count / 3;
   const outPos: number[] = [];
   const outIdx: number[] = [];
   for (let t = 0; t < triCount; t++) {
-    const i0 = idx.getX(t*3), i1 = idx.getX(t*3+1), i2 = idx.getX(t*3+2);
+    const i0 = idx ? idx.getX(t*3) : t*3;
+    const i1 = idx ? idx.getX(t*3+1) : t*3+1;
+    const i2 = idx ? idx.getX(t*3+2) : t*3+2;
     const a = new THREE.Vector3(pos.getX(i0),pos.getY(i0),pos.getZ(i0));
     const b = new THREE.Vector3(pos.getX(i1),pos.getY(i1),pos.getZ(i1));
     const c = new THREE.Vector3(pos.getX(i2),pos.getY(i2),pos.getZ(i2));
@@ -154,13 +156,16 @@ export function stellatedDodecahedronGeometry(scale: number, height: number): TH
 export function truncatedIcosahedronGeometry(scale: number, t: number): THREE.BufferGeometry {
   const base = new THREE.IcosahedronGeometry(scale, 0);
   const pos = base.attributes.position as THREE.BufferAttribute;
-  const idx = base.index as THREE.BufferAttribute;
+  const idx = base.index as THREE.BufferAttribute | null;
   const verts: THREE.Vector3[] = [];
   for (let i = 0; i < pos.count; i++) verts.push(new THREE.Vector3(pos.getX(i),pos.getY(i),pos.getZ(i)));
   const all: THREE.Vector3[] = [];
   for (let i = 0; i < verts.length; i++) all.push(verts[i].clone().multiplyScalar(1 - t));
-  for (let tri = 0; tri < idx.count/3; tri++) {
-    const a = idx.getX(tri*3), b = idx.getX(tri*3+1), c = idx.getX(tri*3+2);
+  const triCount = idx ? idx.count / 3 : pos.count / 3;
+  for (let tri = 0; tri < triCount; tri++) {
+    const a = idx ? idx.getX(tri*3) : tri*3;
+    const b = idx ? idx.getX(tri*3+1) : tri*3+1;
+    const c = idx ? idx.getX(tri*3+2) : tri*3+2;
     all.push(verts[a].clone().lerp(verts[b], t));
     all.push(verts[b].clone().lerp(verts[a], t));
   }
