@@ -270,7 +270,7 @@ export default function Projection() {
   );
 
   return (
-    <div className="h-full overflow-y-auto px-3 pb-6 pt-3 thin-scroll lg:grid lg:h-full lg:grid-cols-[272px_minmax(0,1fr)_430px] lg:gap-3 lg:overflow-hidden lg:pb-3 xl:grid-cols-[286px_minmax(0,1fr)_500px]">
+    <div className="h-full overflow-y-auto px-3 pb-[calc(4.5rem+env(safe-area-inset-bottom))] pt-3 thin-scroll lg:grid lg:h-full lg:grid-cols-[272px_minmax(0,1fr)_430px] lg:gap-3 lg:overflow-hidden lg:pb-3 xl:grid-cols-[286px_minmax(0,1fr)_500px]">
       <aside className="mb-3 space-y-3 lg:mb-0 lg:min-h-0 lg:overflow-y-auto lg:pr-0.5 thin-scroll">{left}</aside>
 
       <section className="relative mb-3 h-[40dvh] min-h-[270px] lg:mb-0 lg:h-full">
