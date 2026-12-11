@@ -5,6 +5,7 @@ const Lab = lazy(() => import('./pages/Lab'));
 const Builder = lazy(() => import('./pages/Builder'));
 const Problems = lazy(() => import('./pages/Problems'));
 const Lessons = lazy(() => import('./pages/Lessons'));
+const Games = lazy(() => import('./pages/Games'));
 const Formulas = lazy(() => import('./pages/Formulas'));
 const Projection = lazy(() => import('./pages/Projection'));
 const Coordinates = lazy(() => import('./pages/Coordinates'));
@@ -41,7 +42,7 @@ class ErrorBoundary extends React.Component<{ children: React.ReactNode }, { err
   }
 }
 
-type PageId = 'lab' | 'projection' | 'coords' | 'slicer' | 'ai' | 'builder' | 'problems' | 'lessons' | 'formulas' | 'exotic';
+type PageId = 'lab' | 'projection' | 'coords' | 'slicer' | 'ai' | 'builder' | 'problems' | 'lessons' | 'games' | 'formulas' | 'exotic';
 
 interface NavEntry {
   id: PageId;
@@ -137,6 +138,20 @@ const NAV: NavEntry[] = [
       <svg viewBox="0 0 24 24" className="h-[18px] w-[18px]" fill="none" stroke="currentColor" strokeWidth="1.6">
         <path d="M4 5h16v14H4z" strokeLinejoin="round" />
         <path d="M8 9h8M8 13h5" strokeLinecap="round" opacity="0.7" />
+      </svg>
+    )
+  },
+  {
+    id: 'games',
+    label: "O'yinlar",
+    short: "O'yin",
+    Comp: Games,
+    icon: (
+      <svg viewBox="0 0 24 24" className="h-[18px] w-[18px]" fill="none" stroke="currentColor" strokeWidth="1.6">
+        <path d="M6 12h4m-2-2v4" strokeLinecap="round" />
+        <circle cx="15" cy="11" r="1.2" fill="currentColor" stroke="none" />
+        <circle cx="18" cy="13" r="1.2" fill="currentColor" stroke="none" />
+        <rect x="3" y="7" width="18" height="10" rx="3" strokeLinejoin="round" />
       </svg>
     )
   },
