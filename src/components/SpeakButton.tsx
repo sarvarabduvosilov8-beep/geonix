@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { hasVoices, speak, stop, subscribe, type SpeechState } from '../lib/speech';
 
 export default function SpeakButton({ id, text, className }: { id: string; text: string; className?: string }) {
@@ -11,7 +12,7 @@ export default function SpeakButton({ id, text, className }: { id: string; text:
     message: null,
   }));
 
-  useEffect(() => subscribe(setState), []);
+  useEffect(() => subscribe((s) => flushSync(() => setState(s))), []);
 
   const active = state.activeId === id && state.status === 'speaking';
 

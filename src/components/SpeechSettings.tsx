@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { getSettings, setSettings, subscribe, type SpeechState, type SpeechRate, type SpeechPitch } from '../lib/speech';
 
 export default function SpeechSettings() {
@@ -12,7 +13,7 @@ export default function SpeechSettings() {
   }));
   const [settings, setLocal] = useState(getSettings());
 
-  useEffect(() => subscribe(setState), []);
+  useEffect(() => subscribe((s) => flushSync(() => setState(s))), []);
 
   useEffect(() => {
     setLocal(getSettings());

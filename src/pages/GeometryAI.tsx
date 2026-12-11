@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import SpeakButton from '../components/SpeakButton';
 import SpeechSettings from '../components/SpeechSettings';
 import { splitSentences, subscribe, type SpeechState } from '../lib/speech';
@@ -21,7 +22,7 @@ export default function GeometryAI() {
   const fileRef = useRef<HTMLInputElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => subscribe(setSpeech), []);
+  useEffect(() => subscribe((s) => flushSync(() => setSpeech(s))), []);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
