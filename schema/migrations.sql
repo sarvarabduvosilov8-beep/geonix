@@ -56,3 +56,14 @@ CREATE INDEX IF NOT EXISTS idx_students_teacher ON students(teacher_id);
 CREATE INDEX IF NOT EXISTS idx_students_class ON students(class_id);
 CREATE INDEX IF NOT EXISTS idx_activity_student ON student_activity(student_id);
 CREATE INDEX IF NOT EXISTS idx_login_attempts_ip ON login_attempts(ip);
+
+CREATE TABLE IF NOT EXISTS saved_models (
+  id TEXT PRIMARY KEY,
+  student_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  state TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_saved_models_student ON saved_models(student_id);
