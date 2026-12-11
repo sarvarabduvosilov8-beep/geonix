@@ -44,7 +44,7 @@ export default function Student() {
     return (
       <div className="flex h-dvh items-center justify-center overflow-y-auto px-4">
         <Glass className="w-full max-w-md p-5 text-center">
-          <PanelTitle>Xato</PanelTitle>
+          <h1 className="mb-3 text-xl font-bold">Xato</h1>
           <p className="text-[12px] text-rose-300">{error}</p>
           <div className="mt-3"><Btn onClick={() => (window.location.href = '/')}>Bosh sahifaga</Btn></div>
         </Glass>
@@ -55,7 +55,7 @@ export default function Student() {
   return (
     <div className="flex h-dvh items-center justify-center overflow-y-auto px-4">
       <Glass className="w-full max-w-md p-5 text-center space-y-3">
-        <PanelTitle>Assalomu alaykum</PanelTitle>
+        <h1 className="mb-3 text-xl font-bold text-cyan-200">Assalomu alaykum</h1>
         <h2 className="text-xl font-bold text-cyan-200">{student?.first_name} {student?.last_name}</h2>
         <p className="text-[12px] text-slate-400">Sizning shaxsiy sahifangiz. O'qituvchingiz: {teacherName || '—'}</p>
         <p className="text-[11px] text-slate-500">Quyidagi havolalar orqali GEONIX bo'limlariga o'ting va mashq qiling. Faoliyatingiz o'qituvchingizga yuboriladi.</p>
