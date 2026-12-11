@@ -2,9 +2,17 @@ import { useEffect, useState } from 'react';
 import { Glass, PanelTitle, Btn } from '../components/ui';
 
 async function api(path: string, opts: RequestInit = {}) {
-  const res = await fetch(path, { credentials: 'include', ...opts, headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) } });
-  const data = await res.json().catch(() => ({}));
-  return { res, data };
+  const controller = new AbortController();
+  const t = setTimeout(() => controller.abort(), 15000);
+  try {
+    const res = await fetch(path, { credentials: 'include', signal: controller.signal, ...opts, headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) } });
+    const data = await res.json().catch(() => ({}));
+    return { res, data };
+  } catch (e) {
+    return { res: { ok: false, status: 0 } as Response, data: { error: String(e) } };
+  } finally {
+    clearTimeout(t);
+  }
 }
 
 export default function Student() {
