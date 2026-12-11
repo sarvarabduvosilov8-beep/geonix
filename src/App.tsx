@@ -7,11 +7,12 @@ import Formulas from './pages/Formulas';
 import Projection from './pages/Projection';
 import Coordinates from './pages/Coordinates';
 import Slicer from './pages/Slicer';
+import ExoticGeometry from './pages/ExoticGeometry';
 import GeometryAI from './pages/GeometryAI';
 import Footer from './components/Footer';
 import { onLabRequest, readLabRequest, LabRequest } from './lib/labBridge';
 
-type PageId = 'lab' | 'projection' | 'coords' | 'slicer' | 'ai' | 'builder' | 'problems' | 'formulas';
+type PageId = 'lab' | 'projection' | 'coords' | 'slicer' | 'ai' | 'builder' | 'problems' | 'formulas' | 'exotic';
 
 interface NavEntry {
   id: PageId;
@@ -107,6 +108,18 @@ const NAV: NavEntry[] = [
       <svg viewBox="0 0 24 24" className="h-[18px] w-[18px]" fill="none" stroke="currentColor" strokeWidth="1.6">
         <path d="M5 4h11l3 3v13H5z" strokeLinejoin="round" />
         <path d="M8 11h8M8 15h5" strokeLinecap="round" opacity="0.7" />
+      </svg>
+    )
+  },
+  {
+    id: 'exotic',
+    label: 'Exotic Geometry',
+    short: 'Exotic',
+    Comp: ExoticGeometry,
+    icon: (
+      <svg viewBox="0 0 24 24" className="h-[18px] w-[18px]" fill="none" stroke="currentColor" strokeWidth="1.6">
+        <path d="M12 3c4 0 7 3 7 7s-3 7-7 7-7-3-7-7 3-7 7-7z" strokeLinejoin="round" opacity="0.6" />
+        <path d="M5 12h14" strokeLinecap="round" />
       </svg>
     )
   },
