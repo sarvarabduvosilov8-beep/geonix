@@ -30,11 +30,11 @@ export default function Student() {
     window.location.href = '/';
   }
 
-  if (loading) return <div className="flex min-h-screen items-center justify-center text-slate-400">Yuklanmoqda…</div>;
+  if (loading) return <div className="flex h-dvh items-center justify-center text-slate-400">Yuklanmoqda…</div>;
 
   if (error) {
     return (
-      <div className="flex min-h-screen items-center justify-center px-4">
+      <div className="flex h-dvh items-center justify-center overflow-y-auto px-4">
         <Glass className="w-full max-w-md p-5 text-center">
           <PanelTitle>Xato</PanelTitle>
           <p className="text-[12px] text-rose-300">{error}</p>
@@ -45,7 +45,7 @@ export default function Student() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center px-4">
+    <div className="flex h-dvh items-center justify-center overflow-y-auto px-4">
       <Glass className="w-full max-w-md p-5 text-center space-y-3">
         <PanelTitle>Assalomu alaykum</PanelTitle>
         <h2 className="text-xl font-bold text-cyan-200">{student?.first_name} {student?.last_name}</h2>

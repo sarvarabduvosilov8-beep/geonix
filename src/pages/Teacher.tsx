@@ -90,22 +90,22 @@ export default function Teacher() {
 
   if (!me) {
     return (
-      <div className="flex min-h-screen items-center justify-center px-4">
+      <div className="flex h-dvh items-center justify-center overflow-y-auto px-4">
         <Glass className="w-full max-w-md p-5">
           <PanelTitle>O'qituvchi kirish</PanelTitle>
-          <div className="space-y-3">
-            <input value={loginId} onChange={(e) => setLoginId(e.target.value)} placeholder="ID (login)" className="w-full rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-[12px] text-white" />
-            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Parol" className="w-full rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-[12px] text-white" />
+          <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); login(); }}>
+            <input value={loginId} onChange={(e) => setLoginId(e.target.value)} placeholder="ID (login)" autoComplete="username" className="w-full rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-[12px] text-white" />
+            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Parol" autoComplete="current-password" className="w-full rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-[12px] text-white" />
             {error ? <p className="text-[11px] text-rose-300">{error}</p> : null}
-            <Btn primary onClick={login}>Kirish</Btn>
-          </div>
+            <Btn primary type="submit">Kirish</Btn>
+          </form>
         </Glass>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen p-4 text-slate-100">
+    <div className="h-dvh overflow-y-auto p-4 text-slate-100 thin-scroll">
       <div className="mx-auto max-w-6xl space-y-4">
         <div className="flex items-center justify-between">
           <h1 className="text-xl font-bold">O'qituvchi: {me.name}</h1>

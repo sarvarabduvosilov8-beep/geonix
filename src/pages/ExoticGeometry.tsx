@@ -142,11 +142,11 @@ export default function ExoticGeometry({ initial }: { initial?: any }) {
   const volume = useMemo(() => (geom && geom.attributes.position && !model.pointCloud ? meshVolume(geom) : 0), [geom, model.pointCloud]);
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 p-4">
+    <div className="h-full overflow-y-auto bg-slate-950 text-slate-100 p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] thin-scroll lg:overflow-hidden">
       <h1 className="text-2xl font-bold mb-2">Exotic Geometry</h1>
       <p className="text-sm text-slate-400 mb-4">17 ta eksotik shakl: haqiqiy parametrik tenglamalar asosida.</p>
       <div className="grid grid-cols-1 lg:grid-cols-[260px_1fr_320px] gap-4">
-        <div className="bg-slate-900/60 rounded-xl p-3 border border-slate-800 max-h-[70vh] overflow-auto">
+        <div className="bg-slate-900/60 rounded-xl p-3 border border-slate-800 lg:max-h-[70vh] lg:overflow-auto">
           {MODELS.map(m => (
             <button key={m.id} onClick={() => setSelected(m.id)}
               className={`w-full text-left px-3 py-2 rounded-lg mb-1 text-sm ${selected===m.id?'bg-cyan-600/30 text-cyan-200':'hover:bg-slate-800'}`}>
@@ -154,12 +154,12 @@ export default function ExoticGeometry({ initial }: { initial?: any }) {
             </button>
           ))}
         </div>
-        <div className="bg-slate-900/60 rounded-xl border border-slate-800 h-[60vh]">
+        <div className="bg-slate-900/60 rounded-xl border border-slate-800 h-[42dvh] min-h-[260px] lg:h-[60vh]">
           <Canvas dpr={[1, 1.5]} frameloop="demand" camera={{ position: [4,4,4], fov: 50 }}>
             <Scene geom={geom} pointCloud={!!model.pointCloud} />
           </Canvas>
         </div>
-        <div className="bg-slate-900/60 rounded-xl p-4 border border-slate-800 overflow-auto max-h-[70vh]">
+        <div className="bg-slate-900/60 rounded-xl p-4 border border-slate-800 lg:max-h-[70vh] lg:overflow-auto">
           <h2 className="text-lg font-semibold text-cyan-300 mb-2">{model.name}</h2>
           <p className="text-sm text-slate-300 mb-3">{model.desc}</p>
           {model.params.map(p => (

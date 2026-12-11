@@ -123,7 +123,8 @@ export function Btn({
   active,
   primary,
   className = '',
-  disabled
+  disabled,
+  type = 'button'
 }: {
   children: ReactNode;
   onClick?: () => void;
@@ -131,10 +132,11 @@ export function Btn({
   primary?: boolean;
   className?: string;
   disabled?: boolean;
+  type?: 'button' | 'submit' | 'reset';
 }) {
   return (
     <button
-      type="button"
+      type={type}
       disabled={disabled}
       onClick={onClick}
       className={`btn ${primary ? 'btn-primary' : active ? 'btn-active' : ''} ${

@@ -112,25 +112,25 @@ export default function Admin() {
 
   if (!me) {
     return (
-      <div className="flex min-h-screen items-center justify-center px-4">
+      <div className="flex h-dvh items-center justify-center overflow-y-auto px-4">
         <Glass className="w-full max-w-md p-5">
           <PanelTitle>Admin {mode === 'setup' ? 'sozlash' : 'kirish'}</PanelTitle>
           {mode === 'login' ? (
-            <div className="space-y-3">
-              <input value={loginId} onChange={(e) => setLoginId(e.target.value)} placeholder="Admin ID" className="w-full rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-[12px] text-white" />
-              <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Parol" className="w-full rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-[12px] text-white" />
+            <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); login(); }}>
+              <input value={loginId} onChange={(e) => setLoginId(e.target.value)} placeholder="Admin ID" autoComplete="username" className="w-full rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-[12px] text-white" />
+              <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Parol" autoComplete="current-password" className="w-full rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-[12px] text-white" />
               {error ? <p className="text-[11px] text-rose-300">{error}</p> : null}
-              <Btn primary onClick={login}>Kirish</Btn>
-              <button className="text-[11px] text-slate-400 underline" onClick={() => setMode('setup')}>Birinchi marta sozlash</button>
-            </div>
+              <Btn primary type="submit">Kirish</Btn>
+              <button type="button" className="text-[11px] text-slate-400 underline" onClick={() => setMode('setup')}>Birinchi marta sozlash</button>
+            </form>
           ) : (
-            <div className="space-y-3">
+            <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); setup(); }}>
               <input value={setupToken} onChange={(e) => setSetupToken(e.target.value)} placeholder="Setup token" className="w-full rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-[12px] text-white" />
-              <input type="password" value={setupPass} onChange={(e) => setSetupPass(e.target.value)} placeholder="Yangi admin paroli" className="w-full rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-[12px] text-white" />
+              <input type="password" value={setupPass} onChange={(e) => setSetupPass(e.target.value)} placeholder="Yangi admin paroli" autoComplete="new-password" className="w-full rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-[12px] text-white" />
               {error ? <p className="text-[11px] text-rose-300">{error}</p> : null}
-              <Btn primary onClick={setup}>Sozlash</Btn>
-              <button className="text-[11px] text-slate-400 underline" onClick={() => setMode('login')}>Kirishga qaytish</button>
-            </div>
+              <Btn primary type="submit">Sozlash</Btn>
+              <button type="button" className="text-[11px] text-slate-400 underline" onClick={() => setMode('login')}>Kirishga qaytish</button>
+            </form>
           )}
         </Glass>
       </div>
@@ -138,7 +138,7 @@ export default function Admin() {
   }
 
   return (
-    <div className="min-h-screen p-4 text-slate-100">
+    <div className="h-dvh overflow-y-auto p-4 text-slate-100 thin-scroll">
       <div className="mx-auto max-w-6xl space-y-4">
         <div className="flex items-center justify-between">
           <h1 className="text-xl font-bold">Admin panel</h1>
