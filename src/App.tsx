@@ -10,6 +10,9 @@ const Slicer = lazy(() => import('./pages/Slicer'));
 const ExoticGeometry = lazy(() => import('./pages/ExoticGeometry'));
 const GeometryAI = lazy(() => import('./pages/GeometryAI'));
 import Footer from './components/Footer';
+const Admin = lazy(() => import('./pages/Admin'));
+const Teacher = lazy(() => import('./pages/Teacher'));
+const Student = lazy(() => import('./pages/Student'));
 import { onLabRequest, readLabRequest, LabRequest } from './lib/labBridge';
 
 type PageId = 'lab' | 'projection' | 'coords' | 'slicer' | 'ai' | 'builder' | 'problems' | 'formulas' | 'exotic';
@@ -171,6 +174,29 @@ export default function App() {
     setPage(id);
     setSheet(false);
   };
+
+  const pathname = window.location.pathname;
+  if (pathname.startsWith('/admin')) {
+    return (
+      <Suspense fallback={<div className="flex h-full items-center justify-center text-[12px] text-slate-400">Yuklanmoqda…</div>}>
+        <Admin />
+      </Suspense>
+    );
+  }
+  if (pathname.startsWith('/teacher')) {
+    return (
+      <Suspense fallback={<div className="flex h-full items-center justify-center text-[12px] text-slate-400">Yuklanmoqda…</div>}>
+        <Teacher />
+      </Suspense>
+    );
+  }
+  if (pathname.startsWith('/s/')) {
+    return (
+      <Suspense fallback={<div className="flex h-full items-center justify-center text-[12px] text-slate-400">Yuklanmoqda…</div>}>
+        <Student />
+      </Suspense>
+    );
+  }
 
   return (
     <div className="flex h-dvh flex-col">
