@@ -163,7 +163,7 @@ export default function Problems() {
                 inputMode="decimal"
                 className="mono min-w-0 flex-1 rounded-xl border border-white/10 bg-black/35 px-3 py-2 text-[13px] text-white outline-none transition-colors placeholder:text-slate-600 focus:border-cyan-300/50"
               />
-              <Btn primary onClick={() => setState({ checked: true })} className="shrink-0">
+              <Btn primary onClick={() => { setState({ checked: true }); if (userValue !== null && Math.abs(userValue - answer) <= Math.max(0.02, Math.abs(answer) * 0.011)) { fetch('/api/student/activity', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'problem_solved', detail: problem.id, score: 1 }) }).catch(() => {}); } }} className="shrink-0">
                 Tekshirish
               </Btn>
             </div>
