@@ -212,7 +212,7 @@ export default function Slicer() {
   );
 
   return (
-    <div className="h-full overflow-y-auto px-3 pb-6 pt-3 thin-scroll lg:grid lg:h-full lg:grid-cols-[290px_minmax(0,1fr)_352px] lg:gap-3 lg:overflow-hidden lg:pb-3">
+    <div className="h-full overflow-y-auto px-3 pb-[calc(4.5rem+env(safe-area-inset-bottom))] pt-3 thin-scroll lg:grid lg:h-full lg:grid-cols-[290px_minmax(0,1fr)_352px] lg:gap-3 lg:overflow-hidden lg:pb-3">
       <aside className="mb-3 space-y-3 lg:mb-0 lg:min-h-0 lg:overflow-y-auto lg:pr-0.5 thin-scroll">{controls}</aside>
 
       <section className="relative mb-3 h-[42dvh] min-h-[280px] lg:mb-0 lg:h-full">
@@ -306,7 +306,7 @@ export default function Slicer() {
                       {fmt(l.from, 2)}…{fmt(l.to, 2)}
                     </td>
                     <td className="mono py-0.5 text-right text-slate-300">{fmt(l.area, 2)}</td>
-                    <td className="mono py-0.5 text-right text-cyan-200">{fmt(l.volume, 2)}</td>
+                    <td className="mono py-0.5 text-right text-cyan-100">{fmt(l.volume, 2)}</td>
                   </tr>
                 ))}
               </tbody>
