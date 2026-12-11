@@ -1,4 +1,5 @@
 import { handleAi } from './ai.js';
+import { PROBLEM_SEED } from './problemsSeed.js';
 
 const MIGRATIONS = `CREATE TABLE IF NOT EXISTS teachers (
   id TEXT PRIMARY KEY,
@@ -50,7 +51,20 @@ CREATE TABLE IF NOT EXISTS login_attempts (
 CREATE INDEX IF NOT EXISTS idx_students_teacher ON students(teacher_id);
 CREATE INDEX IF NOT EXISTS idx_students_class ON students(class_id);
 CREATE INDEX IF NOT EXISTS idx_activity_student ON student_activity(student_id);
-CREATE INDEX IF NOT EXISTS idx_login_attempts_ip ON login_attempts(ip);`;
+CREATE TABLE IF NOT EXISTS problems (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  statement TEXT NOT NULL,
+  topic TEXT NOT NULL,
+  level TEXT NOT NULL,
+  answer REAL NOT NULL,
+  solution TEXT NOT NULL,
+  solid_kind TEXT,
+  solid_params TEXT,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_problems_topic ON problems(topic);
+CREATE INDEX IF NOT EXISTS idx_problems_level ON problems(level);`;
 
 let dbReady = false;
 async function initDb(env) {
@@ -58,6 +72,14 @@ async function initDb(env) {
   const stmts = MIGRATIONS.split(';').map((s) => s.trim()).filter(Boolean);
   for (const s of stmts) {
     await env.DB.prepare(s).run();
+  }
+  const cnt = await env.DB.prepare('SELECT COUNT(*) AS c FROM problems').first();
+  if (!cnt || cnt.c === 0) {
+    const now = Date.now();
+    for (const p of PROBLEM_SEED) {
+      await env.DB.prepare('INSERT INTO problems (id, title, statement, topic, level, answer, solution, solid_kind, solid_params, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
+        .bind(p.id, p.title, p.statement, p.topic, p.level, p.answer, JSON.stringify(p.solution), p.solid ? p.solid.kind : null, p.solid ? JSON.stringify(p.solid.params) : null, now).run();
+    }
   }
   dbReady = true;
 }
@@ -544,6 +566,59 @@ async function handleApi(request, env, url) {
   // Student leave
   if (path === '/api/student/leave' && method === 'POST') {
     return json({ ok: true }, 200, { 'Set-Cookie': clearCookie });
+  }
+
+  if (path === '/api/problems' && method === 'GET') {
+    const topic = url.searchParams.get('topic');
+    const level = url.searchParams.get('level');
+    const q = url.searchParams.get('q');
+    let sql = 'SELECT id, title, topic, level FROM problems';
+    const binds = [];
+    const where = [];
+    if (topic && topic !== 'all') { where.push('topic = ?'); binds.push(topic); }
+    if (level && level !== 'all') { where.push('level = ?'); binds.push(level); }
+    if (q) { where.push('(title LIKE ? OR statement LIKE ?)'); binds.push('%' + q + '%', '%' + q + '%'); }
+    if (where.length) sql += ' WHERE ' + where.join(' AND ');
+    sql += ' ORDER BY created_at ASC, id ASC';
+    const stmt = env.DB.prepare(sql);
+    const res = binds.length ? await stmt.bind(...binds).all() : await stmt.all();
+    return json({ problems: res.results || [] });
+  }
+
+  const problemMatch = path.match(/^\/api\/problems\/([^/]+)$/);
+  if (problemMatch && method === 'GET') {
+    const pid = decodeURIComponent(problemMatch[1]);
+    const row = await env.DB.prepare('SELECT id, title, statement, topic, level, answer, solution, solid_kind, solid_params FROM problems WHERE id = ?').bind(pid).first();
+    if (!row) return json({ error: 'Topilmadi' }, 404);
+    let solution = [];
+    try { solution = JSON.parse(row.solution); } catch { solution = []; }
+    let solid = null;
+    if (row.solid_kind) solid = { kind: row.solid_kind, params: row.solid_params ? JSON.parse(row.solid_params) : {} };
+    return json({ problem: { id: row.id, title: row.title, statement: row.statement, topic: row.topic, level: row.level, solution, solid } });
+  }
+
+  const problemCheckMatch = path.match(/^\/api\/problems\/([^/]+)\/check$/);
+  if (problemCheckMatch && method === 'POST') {
+    const pid = decodeURIComponent(problemCheckMatch[1]);
+    const row = await env.DB.prepare('SELECT answer FROM problems WHERE id = ?').bind(pid).first();
+    if (!row) return json({ error: 'Topilmadi' }, 404);
+    const body = await readJson(request);
+    const user = Number(body?.answer);
+    if (!Number.isFinite(user)) return json({ correct: false, correctAnswer: row.answer });
+    const correct = Math.abs(user - row.answer) <= Math.max(0.02, Math.abs(row.answer) * 0.01);
+    return json({ correct, correctAnswer: row.answer });
+  }
+
+  if (path === '/api/admin/seed-problems' && method === 'POST') {
+    const sess = await getSession(request, env);
+    if (!sess || sess.role !== 'admin') return json({ error: 'Ruxsat yo\'q' }, 401);
+    await env.DB.prepare('DELETE FROM problems').run();
+    const now = Date.now();
+    for (const p of PROBLEM_SEED) {
+      await env.DB.prepare('INSERT INTO problems (id, title, statement, topic, level, answer, solution, solid_kind, solid_params, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
+        .bind(p.id, p.title, p.statement, p.topic, p.level, p.answer, JSON.stringify(p.solution), p.solid ? p.solid.kind : null, p.solid ? JSON.stringify(p.solid.params) : null, now).run();
+    }
+    return json({ ok: true, count: PROBLEM_SEED.length });
   }
 
   return json({ error: 'Topilmadi' }, 404);
