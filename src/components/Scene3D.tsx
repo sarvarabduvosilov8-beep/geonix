@@ -1,4 +1,4 @@
-import { MutableRefObject, useEffect, useMemo, useRef } from 'react';
+import { MutableRefObject, useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, ThreeEvent, useThree } from '@react-three/fiber';
 import { Html, OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
@@ -513,6 +513,28 @@ export default function Scene3D({
   className = '',
   overlay
 }: Props) {
+  const [rendering, setRendering] = useState(true);
+  const containerRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    let inView = true;
+    const io = new IntersectionObserver(
+      (entries) => {
+        inView = entries[0]?.isIntersecting ?? true;
+        setRendering(inView && !document.hidden);
+      },
+      { threshold: 0.05 }
+    );
+    io.observe(el);
+    const onVis = () => setRendering(inView && !document.hidden);
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      io.disconnect();
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, []);
+
   const radius = useMemo(() => {
     let r = 1;
     for (const it of items) {
@@ -524,11 +546,12 @@ export default function Scene3D({
   }, [items, points]);
 
   return (
-    <div className={`relative h-full w-full ${className}`}>
+    <div ref={containerRef} className={`relative h-full w-full ${className}`}>
       <Canvas
         key={ortho ? 'ortho' : 'persp'}
         orthographic={ortho}
-        dpr={[1, 2]}
+        dpr={[1, 1.5]}
+        frameloop={rendering ? 'always' : 'never'}
         gl={{ antialias: true, alpha: true, preserveDrawingBuffer: true, powerPreference: 'high-performance' }}
         camera={
           ortho

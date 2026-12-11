@@ -1,14 +1,14 @@
-import { ComponentType, useEffect, useState } from 'react';
+import { ComponentType, lazy, Suspense, useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import Lab from './pages/Lab';
-import Builder from './pages/Builder';
-import Problems from './pages/Problems';
-import Formulas from './pages/Formulas';
-import Projection from './pages/Projection';
-import Coordinates from './pages/Coordinates';
-import Slicer from './pages/Slicer';
-import ExoticGeometry from './pages/ExoticGeometry';
-import GeometryAI from './pages/GeometryAI';
+const Lab = lazy(() => import('./pages/Lab'));
+const Builder = lazy(() => import('./pages/Builder'));
+const Problems = lazy(() => import('./pages/Problems'));
+const Formulas = lazy(() => import('./pages/Formulas'));
+const Projection = lazy(() => import('./pages/Projection'));
+const Coordinates = lazy(() => import('./pages/Coordinates'));
+const Slicer = lazy(() => import('./pages/Slicer'));
+const ExoticGeometry = lazy(() => import('./pages/ExoticGeometry'));
+const GeometryAI = lazy(() => import('./pages/GeometryAI'));
 import Footer from './components/Footer';
 import { onLabRequest, readLabRequest, LabRequest } from './lib/labBridge';
 
@@ -230,7 +230,9 @@ export default function App() {
             transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
             className="h-full"
           >
-            <PageComp initial={page === 'lab' ? labSeed : undefined} />
+            <Suspense fallback={<div className="flex h-full items-center justify-center text-[12px] text-slate-400">Yuklanmoqda…</div>}>
+              <PageComp initial={page === 'lab' ? labSeed : undefined} />
+            </Suspense>
           </motion.div>
         </AnimatePresence>
       </main>

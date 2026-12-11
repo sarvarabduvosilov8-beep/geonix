@@ -1,13 +1,12 @@
-import { useMemo, useState } from 'react';
-import { Canvas } from '@react-three/fiber';
-import { OrbitControls, Environment } from '@react-three/drei';
+import { useEffect, useMemo, useState } from 'react';
+import { Canvas, useThree } from '@react-three/fiber';
+import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
 import {
   torusGeometry, mobiusGeometry, kleinGeometry, romanGeometry, boyGeometry,
   enneperGeometry, diniGeometry, helicoidGeometry, catenoidGeometry,
-  sierpinskiGeometry, mengerGeometry, stellatedDodecahedronGeometry,
-  truncatedIcosahedronGeometry, snubDodecahedronGeometry, gyroidPoints,
-  mandelbulbPoints, mandelboxPoints, meshSurfaceArea, meshVolume
+  stellatedDodecahedronGeometry, truncatedIcosahedronGeometry,
+  snubDodecahedronGeometry, meshSurfaceArea, meshVolume
 } from '../lib/exotic';
 
 const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
@@ -22,7 +21,9 @@ interface ModelDef {
   desc: string;
   params: ParamDef[];
   pointCloud?: boolean;
-  build: (p: Record<string, number>) => THREE.BufferGeometry;
+  build?: (p: Record<string, number>) => THREE.BufferGeometry;
+  load?: (p: Record<string, number>) => Promise<THREE.BufferGeometry>;
+  heavy?: boolean;
   exactArea?: boolean;
   exactVolume?: boolean;
   areaFormula?: string;
@@ -51,13 +52,13 @@ const MODELS: ModelDef[] = [
   ], build: (p) => boyGeometry(Math.round(p.detail), Math.round(p.detail)), crossSection: 'Kesim laboratoriyasi bu sirt uchun qo‘llanilmaydi.' },
   { id: 'gyroid', name: 'Gyroid', desc: 'Uch marta periodik minimal sirt (implicit).', params: [
     { key: 'eps', label: 'Qalinlik (eps)', min: 0.05, max: 0.4, step: 0.05, default: 0.15 },
-  ], build: (p) => gyroidPoints(POINT_RES, p.eps), pointCloud: true, crossSection: 'Kesim laboratoriyasi bu sirt uchun qo‘llanilmaydi.' },
+  ], heavy: true, load: async (p) => (await import('../lib/exoticHeavy')).gyroidPoints(POINT_RES, p.eps), pointCloud: true, crossSection: 'Kesim laboratoriyasi bu sirt uchun qo‘llanilmaydi.' },
   { id: 'sierpinski', name: 'Sierpinski tetraedri', desc: 'Fraktal tetraedr (rekursiv bo‘linish).', params: [
     { key: 'iter', label: 'Iteratsiya', min: 0, max: isMobile ? 3 : 4, step: 1, default: 2 },
-  ], build: (p) => sierpinskiGeometry(Math.round(p.iter), 2), crossSection: 'Kesim laboratoriyasi bu fraktal uchun qo‘llanilmaydi.' },
+  ], heavy: true, load: async (p) => (await import('../lib/exoticHeavy')).sierpinskiGeometry(Math.round(p.iter), 2), crossSection: 'Kesim laboratoriyasi bu fraktal uchun qo‘llanilmaydi.' },
   { id: 'menger', name: 'Menger kubik', desc: 'Fraktal kub (rekursiv kub).', params: [
     { key: 'iter', label: 'Iteratsiya', min: 0, max: isMobile ? 2 : 3, step: 1, default: 2 },
-  ], build: (p) => mengerGeometry(Math.round(p.iter), 2), crossSection: 'Kesim laboratoriyasi bu fraktal uchun qo‘llanilmaydi.' },
+  ], heavy: true, load: async (p) => (await import('../lib/exoticHeavy')).mengerGeometry(Math.round(p.iter), 2), crossSection: 'Kesim laboratoriyasi bu fraktal uchun qo‘llanilmaydi.' },
   { id: 'stellated', name: 'Buyuk stellatsiyalangan dodekaedr', desc: 'Dodekaedr yuzalarini stellatsiya qilish.', params: [
     { key: 'height', label: 'Balandlik', min: 0.5, max: 2.5, step: 0.1, default: 1.2 },
   ], build: (p) => stellatedDodecahedronGeometry(1, p.height), exactArea: false, crossSection: 'Kesim laboratoriyasi bu ko‘pburchak uchun qo‘llanilmaydi.' },
@@ -74,12 +75,12 @@ const MODELS: ModelDef[] = [
   ], build: (p) => diniGeometry(p.a, p.b, DETAIL, Math.round(DETAIL/2)), crossSection: 'Kesim laboratoriyasi bu sirt uchun qo‘llanilmaydi.' },
   { id: 'mandelbulb', name: 'Mandelbulb', desc: '3D Mandelbrot fraktali (nuqtalar buluti).', params: [
     { key: 'iters', label: 'Iteratsiya', min: 4, max: 10, step: 1, default: 6 },
-  ], build: (p) => mandelbulbPoints(POINT_RES, Math.round(p.iters)), pointCloud: true, crossSection: 'Kesim laboratoriyasi bu fraktal uchun qo‘llanilmaydi.' },
+  ], heavy: true, load: async (p) => (await import('../lib/exoticHeavy')).mandelbulbPoints(POINT_RES, Math.round(p.iters)), pointCloud: true, crossSection: 'Kesim laboratoriyasi bu fraktal uchun qo‘llanilmaydi.' },
   { id: 'mandelbox', name: 'Mandelbox', desc: '3D Mandelbox fraktali (nuqtalar buluti).', params: [
     { key: 'scale', label: 'Masshtab', min: 1.5, max: 3, step: 0.1, default: 2 },
     { key: 'fold', label: 'Buklash', min: 0.5, max: 1.5, step: 0.1, default: 1 },
-  ], build: (p) => mandelboxPoints(POINT_RES, 8, p.scale, p.fold), pointCloud: true, crossSection: 'Kesim laboratoriyasi bu fraktal uchun qo‘llanilmaydi.' },
-  { id: 'snub', name: 'Snub dodecaedr', desc: 'Archimed o‘n ikki burchak (chiral).', params: [], build: () => snubDodecahedronGeometry(), exactArea: true, exactVolume: true,
+  ], heavy: true, load: async (p) => (await import('../lib/exoticHeavy')).mandelboxPoints(POINT_RES, 8, p.scale, p.fold), pointCloud: true, crossSection: 'Kesim laboratoriyasi bu fraktal uchun qo‘llanilmaydi.' },
+  { id: 'snub', name: 'Snub dodekaedr', desc: 'Archimed o‘n ikki burchak (chiral).', params: [], build: () => snubDodecahedronGeometry(), exactArea: true, exactVolume: true,
     areaFormula: 'A = 20√3 + 3√(25+10√5) · a² (a qirra)', volumeFormula: 'V = (12+8√5+... ) a³ (taxminan 37.62 a³)', crossSection: 'Kesim laboratoriyasi bu ko‘pburchak uchun qo‘llanilmaydi.' },
   { id: 'helicoid', name: 'Helikoid', desc: 'Burama minimal sirt.', params: [
     { key: 'R', label: 'Radius R', min: 1, max: 3, step: 0.1, default: 2 },
@@ -91,6 +92,8 @@ const MODELS: ModelDef[] = [
 ];
 
 function Scene({ geom, pointCloud }: { geom: THREE.BufferGeometry; pointCloud: boolean }) {
+  const invalidate = useThree((s) => s.invalidate);
+  useEffect(() => { invalidate(); }, [geom, invalidate]);
   return (
     <>
       <ambientLight intensity={0.6} />
@@ -120,8 +123,19 @@ export default function ExoticGeometry({ initial }: { initial?: any }) {
   const curParams: Record<string, number> = {};
   for (const p of model.params) curParams[p.key] = params[`${selected}:${p.key}`] ?? p.default;
 
-  const geom = useMemo(() => {
-    try { return model.build(curParams); } catch (e) { console.error(e); return new THREE.BufferGeometry(); }
+  const [geom, setGeom] = useState<THREE.BufferGeometry>(() => new THREE.BufferGeometry());
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const g = model.heavy ? await model.load!(curParams) : model.build!(curParams);
+        if (!cancelled) setGeom(g);
+      } catch (e) {
+        console.error(e);
+        if (!cancelled) setGeom(new THREE.BufferGeometry());
+      }
+    })();
+    return () => { cancelled = true; };
   }, [selected, JSON.stringify(curParams)]);
 
   const area = useMemo(() => (geom && geom.attributes.position ? meshSurfaceArea(geom) : 0), [geom]);
@@ -141,9 +155,8 @@ export default function ExoticGeometry({ initial }: { initial?: any }) {
           ))}
         </div>
         <div className="bg-slate-900/60 rounded-xl border border-slate-800 h-[60vh]">
-          <Canvas camera={{ position: [4,4,4], fov: 50 }}>
+          <Canvas dpr={[1, 1.5]} frameloop="demand" camera={{ position: [4,4,4], fov: 50 }}>
             <Scene geom={geom} pointCloud={!!model.pointCloud} />
-            <Environment preset="city" />
           </Canvas>
         </div>
         <div className="bg-slate-900/60 rounded-xl p-4 border border-slate-800 overflow-auto max-h-[70vh]">
