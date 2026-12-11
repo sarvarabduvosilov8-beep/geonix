@@ -17,7 +17,22 @@ import {
 import { anglesFromNormal, sectionIntersections } from '../lib/planes';
 import { SOLID_SPECS, SolidKind, buildSolid, defaultParams, specOf } from '../lib/solids';
 import { V3 } from '../lib/vec';
+import * as THREE from 'three';
+import { buildPdf } from '../lib/pdfExport';
 import { LabRequest } from '../lib/labBridge';
+import {
+  LabSavedState,
+  SavedModel,
+  loadLocalModels,
+  saveLocalModels,
+  fetchStudentModels,
+  createStudentModel,
+  updateStudentModel,
+  deleteStudentModel,
+  isStudentLoggedIn,
+  encodeState,
+  decodeState
+} from '../lib/savedModels';
 
 const COLORS = ['#fb7185', '#22d3ee', '#a78bfa', '#fbbf24', '#34d399'];
 
@@ -101,6 +116,13 @@ export default function Lab({ initial }: { initial?: LabRequest | null }) {
   const [mtab, setMtab] = useState<'shakl' | 'kesim' | 'hisob'>('kesim');
   const [dtab, setDtab] = useState<'kesim' | 'hisob'>('kesim');
 
+  const glRef = useRef<THREE.WebGLRenderer | null>(null);
+  const cameraStateRef = useRef<{ position: [number, number, number]; target: [number, number, number]; zoom: number } | null>(null);
+  const [cameraState, setCameraState] = useState<{ position: [number, number, number]; target: [number, number, number]; zoom: number } | null>(null);
+  const [sceneKey, setSceneKey] = useState(0);
+  const [savedModels, setSavedModels] = useState<SavedModel[]>([]);
+  const [isStudent, setIsStudent] = useState(false);
+
   useEffect(() => {
     if (!initial) return;
     setKind(initial.kind);
@@ -122,6 +144,90 @@ export default function Lab({ initial }: { initial?: LabRequest | null }) {
   }, [initial]);
 
   const setMtabsAfterSeed = () => setMtab('kesim');
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const loggedIn = await isStudentLoggedIn();
+      if (cancelled) return;
+      setIsStudent(loggedIn);
+      if (loggedIn) {
+        const ms = await fetchStudentModels();
+        if (!cancelled) setSavedModels(ms);
+      } else {
+        setSavedModels(loadLocalModels());
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const m = params.get('m');
+      if (m) {
+        const st = decodeState(m);
+        if (st) applyState(st);
+        const url = new URL(window.location.href);
+        url.searchParams.delete('m');
+        window.history.replaceState({}, '', url.toString());
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const applyState = (s: LabSavedState) => {
+    setKind(s.kind);
+    setParams(s.params);
+    const next = s.planes?.length
+      ? s.planes.map((p, i) => ({
+          id: newId(),
+          theta: p.theta,
+          phi: p.phi,
+          offset: p.offset,
+          color: p.color ?? COLORS[i % COLORS.length],
+          visible: p.visible ?? true,
+          plot: p.plot ?? false
+        }))
+      : [{ id: newId(), theta: 90, phi: 45, offset: 0, color: COLORS[0], visible: true, plot: true }];
+    setPlanes(next);
+    setActiveId(next[0].id);
+    setView(s.view ?? 'free');
+    setOrtho(s.ortho ?? false);
+    setShowPlanes(s.showPlanes ?? true);
+    setShowPlanesGlobal(s.showPlanesGlobal ?? true);
+    setShowEdges(s.showEdges ?? true);
+    setShowVerts(s.showVerts ?? false);
+    setSeparate(s.separate ?? false);
+    setAxis2d(s.axis2d ?? 'true');
+    setLabels2d(s.labels2d ?? true);
+    setSelectedPlane(s.selectedPlane ?? null);
+    setMode(s.mode ?? 'angles');
+    setPicks(s.picks ?? []);
+    setCameraState(s.camera ?? null);
+    if (s.camera) setSceneKey((k) => k + 1);
+    setMtab('kesim');
+  };
+
+  const captureState = (): LabSavedState => ({
+    kind,
+    params,
+    planes: planes.map((p) => ({ theta: p.theta, phi: p.phi, offset: p.offset, color: p.color, visible: p.visible, plot: p.plot })),
+    view,
+    ortho,
+    showPlanes,
+    showPlanesGlobal,
+    showEdges,
+    showVerts,
+    separate,
+    axis2d,
+    labels2d,
+    selectedPlane,
+    mode,
+    picks,
+    camera: cameraStateRef.current
+  });
 
   const solid = useMemo(() => buildSolid(kind, params), [kind, params]);
   const math = useMemo(() => computeSolidMath(solid), [solid]);
@@ -359,10 +465,32 @@ export default function Lab({ initial }: { initial?: LabRequest | null }) {
           <Chip onClick={() => applyPreset(90, 45)}>Diagonal</Chip>
           <Chip onClick={() => applyPreset(90, 0, 0.72)}>Chetga</Chip>
           <Chip onClick={() => applyPreset(45, 30)}>Qiyshiq</Chip>
-        </div>
+                </div>
+      </Glass>
+
+      <Glass className="p-3">
+        <PanelTitle right={<span className="text-[10px] text-slate-500">{savedModels.length}</span>}>
+          Saqlanganlar
+        </PanelTitle>
+        {savedModels.length === 0 ? (
+          <p className="text-[11px] text-slate-500">Hali saqlanmagan</p>
+        ) : (
+          <div className="max-h-[200px] space-y-1 overflow-y-auto pr-1 thin-scroll">
+            {savedModels.map((m) => (
+              <div key={m.id} className="flex items-center gap-1.5 rounded-lg border border-white/[0.06] bg-white/[0.02] px-2 py-1.5">
+                <button type="button" onClick={() => handleOpen(m)} className="min-w-0 flex-1 truncate text-left text-[11.5px] text-slate-200 hover:text-cyan-200">
+                  {m.name}
+                </button>
+                <button type="button" onClick={() => handleRename(m)} className="text-[10px] text-slate-500 hover:text-slate-200">✎</button>
+                <button type="button" onClick={() => handleDelete(m)} className="text-[10px] text-slate-500 hover:text-rose-300">×</button>
+              </div>
+            ))}
+          </div>
+        )}
       </Glass>
     </div>
   );
+
 
   const sectionPanel = (
     <div className="space-y-3">
@@ -689,13 +817,117 @@ export default function Lab({ initial }: { initial?: LabRequest | null }) {
 
   const visiblePlanes = planeObjects.filter((p) => p.cfg.visible && p.cfg.plot && showPlanesGlobal);
 
+  const handleSave = async () => {
+    const name = window.prompt('Model nomi:', `Model ${savedModels.length + 1}`);
+    if (!name) return;
+    const state = captureState();
+    if (isStudent) {
+      const m = await createStudentModel(name, state);
+      if (m) setSavedModels((prev) => [m, ...prev]);
+      else {
+        const local: SavedModel = { id: `local-${Date.now()}`, name, state, source: 'local' };
+        const next = [local, ...savedModels];
+        setSavedModels(next);
+        saveLocalModels(next);
+      }
+    } else {
+      const local: SavedModel = { id: `local-${Date.now()}`, name, state, source: 'local' };
+      const next = [local, ...savedModels];
+      setSavedModels(next);
+      saveLocalModels(next);
+    }
+  };
+
+  const handleOpen = (m: SavedModel) => {
+    applyState(m.state);
+  };
+
+  const handleRename = async (m: SavedModel) => {
+    const name = window.prompt('Yangi nom:', m.name);
+    if (!name || name === m.name) return;
+    if (m.source === 'remote') {
+      await updateStudentModel(m.id, { name });
+    }
+    setSavedModels((prev) => prev.map((x) => (x.id === m.id ? { ...x, name } : x)));
+    if (m.source === 'local') {
+      const next = savedModels.map((x) => (x.id === m.id ? { ...x, name } : x));
+      saveLocalModels(next);
+    }
+  };
+
+  const handleDelete = async (m: SavedModel) => {
+    if (!window.confirm(`"${m.name}" o'chirilsinmi?`)) return;
+    if (m.source === 'remote') await deleteStudentModel(m.id);
+    const next = savedModels.filter((x) => x.id !== m.id);
+    setSavedModels(next);
+    if (m.source === 'local') saveLocalModels(next);
+  };
+
+  const handleShare = async () => {
+    const state = captureState();
+    const code = encodeState(state);
+    const url = `${window.location.origin}${window.location.pathname}?m=${code}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      window.alert('Havola nusxalandi');
+    } catch {
+      window.prompt('Havola:', url);
+    }
+  };
+
+  const handlePng = () => {
+    const canvas = glRef.current?.domElement;
+    if (!canvas) { window.alert('3D ko\'rinish topilmadi'); return; }
+    canvas.toBlob((blob) => {
+      if (!blob) return;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `geonix-${Date.now()}.png`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }, 'image/png');
+  };
+
+  const handlePdf = () => {
+    const canvas = glRef.current?.domElement;
+    if (!canvas) { window.alert('3D ko\'rinish topilmadi'); return; }
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
+    const base64 = dataUrl.split(',')[1];
+    const imgW = canvas.width;
+    const imgH = canvas.height;
+    const shapeName = spec.name;
+    const paramsText = spec.params.map((ps) => `${ps.label}: ${params[ps.key] ?? ps.def}`).join('\n');
+    const measures = math.measures.map((m) => `${m.label}: ${fmt(m.value, 3)} ${m.unit || ''}`).join('\n');
+    const pdfBytes = buildPdf({ imageBase64: base64, imageW: imgW, imageH: imgH, title: shapeName, paramsText, measures });
+    const blob = new Blob([pdfBytes], { type: 'application/pdf' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `geonix-${Date.now()}.pdf`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
   return (
-    <div className="h-full overflow-y-auto px-3 pb-6 pt-3 thin-scroll lg:grid lg:h-full lg:grid-cols-[272px_minmax(0,1fr)_368px] lg:gap-3 lg:overflow-hidden lg:pb-3">
+    <div className="h-full overflow-y-auto px-3 pb-[calc(4.5rem+env(safe-area-inset-bottom))] pt-3 thin-scroll lg:grid lg:h-full lg:grid-cols-[272px_minmax(0,1fr)_368px] lg:gap-3 lg:overflow-hidden lg:pb-3">
       <aside className="hidden min-h-0 overflow-y-auto pr-0.5 thin-scroll lg:block">{shapePanel}</aside>
 
       <section className="relative h-[42dvh] min-h-[280px] w-full lg:h-full">
-        <Glass className="h-full overflow-hidden">
-          <Scene3D
+        <Glass className="flex h-full flex-col overflow-hidden">
+          <div className="flex flex-wrap items-center gap-1.5 border-b border-white/[0.06] px-2 py-1.5">
+            <Btn onClick={handleSave} className="px-2 py-1 text-[11px]">Saqlash</Btn>
+            <Btn onClick={handleShare} className="px-2 py-1 text-[11px]">Havola</Btn>
+            <Btn onClick={handlePng} className="px-2 py-1 text-[11px]">PNG</Btn>
+            <Btn onClick={handlePdf} className="px-2 py-1 text-[11px]">PDF</Btn>
+          </div>
+          <div className="relative min-h-0 flex-1">
+            <Scene3D
+            key={sceneKey}
             items={[
               {
                 id: 'main',
@@ -719,7 +951,11 @@ export default function Lab({ initial }: { initial?: LabRequest | null }) {
             picks={mode === 'points' ? picks : []}
             onPick={mode === 'points' ? handlePick : undefined}
             segments={intersections.map((l) => ({ a: l.a, b: l.b, color: '#fbbf24' }))}
+            glRef={glRef}
+            cameraState={cameraState}
+            cameraStateRef={cameraStateRef}
           />
+          </div>
           <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-2 p-2.5">
             <div className="pointer-events-auto flex flex-wrap gap-1 rounded-xl border border-white/10 bg-black/40 p-1 backdrop-blur-xl">
               {(
