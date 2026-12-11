@@ -125,30 +125,101 @@ export function catenoidGeometry(a: number, uSteps: number, vSteps: number) {
   });
 }
 
-export function stellatedDodecahedronGeometry(scale: number, height: number = 1.2): THREE.BufferGeometry {
-  const base = new THREE.DodecahedronGeometry(scale, 0);
-  const pos = base.attributes.position as THREE.BufferAttribute;
-  const idx = base.index as THREE.BufferAttribute | null;
-  const triCount = idx ? idx.count / 3 : pos.count / 3;
-  const outPos: number[] = [];
-  const outIdx: number[] = [];
-  for (let t = 0; t < triCount; t++) {
-    const i0 = idx ? idx.getX(t*3) : t*3;
-    const i1 = idx ? idx.getX(t*3+1) : t*3+1;
-    const i2 = idx ? idx.getX(t*3+2) : t*3+2;
-    const a = new THREE.Vector3(pos.getX(i0),pos.getY(i0),pos.getZ(i0));
-    const b = new THREE.Vector3(pos.getX(i1),pos.getY(i1),pos.getZ(i1));
-    const c = new THREE.Vector3(pos.getX(i2),pos.getY(i2),pos.getZ(i2));
-    const center = a.clone().add(b).add(c).divideScalar(3);
-    const n = new THREE.Vector3().crossVectors(b.clone().sub(a), c.clone().sub(a)).normalize();
-    const apex = center.clone().add(n.multiplyScalar(height));
-    const baseIdx = outPos.length/3;
-    outPos.push(a.x,a.y,a.z, b.x,b.y,b.z, c.x,c.y,c.z, apex.x,apex.y,apex.z);
-    outIdx.push(baseIdx,baseIdx+1,baseIdx+3, baseIdx+1,baseIdx+2,baseIdx+3, baseIdx+2,baseIdx,baseIdx+3);
-  }
+export function stellatedDodecahedronGeometry(scale: number = 1): THREE.BufferGeometry {
+  const GSD_VERTS = [
+  [0.30901699437494745, 0.30901699437494745, 0.30901699437494745],
+  [0.30901699437494745, 0.30901699437494745, -0.30901699437494745],
+  [0.30901699437494745, -0.30901699437494745, 0.30901699437494745],
+  [0.30901699437494745, -0.30901699437494745, -0.30901699437494745],
+  [-0.30901699437494745, 0.30901699437494745, 0.30901699437494745],
+  [-0.30901699437494745, 0.30901699437494745, -0.30901699437494745],
+  [-0.30901699437494745, -0.30901699437494745, 0.30901699437494745],
+  [-0.30901699437494745, -0.30901699437494745, -0.30901699437494745],
+  [0.19098300562505255, 0.5, 0.0],
+  [0.5, 0.0, 0.19098300562505255],
+  [0.0, 0.19098300562505255, 0.5],
+  [0.19098300562505255, -0.5, 0.0],
+  [-0.5, 0.0, 0.19098300562505255],
+  [0.0, 0.19098300562505255, -0.5],
+  [-0.19098300562505255, 0.5, 0.0],
+  [0.5, 0.0, -0.19098300562505255],
+  [0.0, -0.19098300562505255, 0.5],
+  [-0.19098300562505255, -0.5, 0.0],
+  [-0.5, 0.0, -0.19098300562505255],
+  [0.0, -0.19098300562505255, -0.5],
+];
+  const GSD_TRIS = [
+  [0, 9, 16],
+  [9, 2, 10],
+  [2, 16, 0],
+  [16, 10, 9],
+  [10, 0, 2],
+  [4, 12, 5],
+  [12, 18, 14],
+  [18, 5, 4],
+  [5, 14, 12],
+  [14, 4, 18],
+  [2, 16, 17],
+  [16, 6, 11],
+  [6, 17, 2],
+  [17, 11, 16],
+  [11, 2, 6],
+  [0, 8, 4],
+  [8, 14, 10],
+  [14, 4, 0],
+  [4, 10, 8],
+  [10, 0, 14],
+  [1, 13, 3],
+  [13, 19, 15],
+  [19, 3, 1],
+  [3, 15, 13],
+  [15, 1, 19],
+  [4, 10, 6],
+  [10, 16, 12],
+  [16, 6, 4],
+  [6, 12, 10],
+  [12, 4, 16],
+  [6, 17, 18],
+  [17, 7, 12],
+  [7, 18, 6],
+  [18, 12, 17],
+  [12, 6, 7],
+  [3, 19, 17],
+  [19, 7, 11],
+  [7, 17, 3],
+  [17, 11, 19],
+  [11, 3, 7],
+  [2, 9, 3],
+  [9, 15, 11],
+  [15, 3, 2],
+  [3, 11, 9],
+  [11, 2, 15],
+  [0, 8, 15],
+  [8, 1, 9],
+  [1, 15, 0],
+  [15, 9, 8],
+  [9, 0, 1],
+  [5, 18, 19],
+  [18, 7, 13],
+  [7, 19, 5],
+  [19, 13, 18],
+  [13, 5, 7],
+  [1, 8, 5],
+  [8, 14, 13],
+  [14, 5, 1],
+  [5, 13, 8],
+  [13, 1, 14],
+];
+  let radius = 0;
+  for (const v of GSD_VERTS) radius = Math.max(radius, Math.hypot(v[0], v[1], v[2]));
+  const s = radius > 0 ? scale / radius : 1;
+  const pos: number[] = [];
+  for (const v of GSD_VERTS) pos.push(v[0]*s, v[1]*s, v[2]*s);
+  const idx: number[] = [];
+  for (const t of GSD_TRIS) idx.push(t[0], t[1], t[2]);
   const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(outPos,3));
-  g.setIndex(outIdx);
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
   g.computeVertexNormals();
   return g;
 }
