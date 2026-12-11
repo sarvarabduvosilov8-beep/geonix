@@ -16,6 +16,11 @@
       "name": "worker/problemsSeed.js",
       "type": "esm",
       "path": "worker/problemsSeed.js"
+    },
+    {
+      "name": "worker/lessonsSeed.js",
+      "type": "esm",
+      "path": "worker/lessonsSeed.js"
     }
   ],
   "assetsDirectory": "dist",
