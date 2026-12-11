@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Glass, PanelTitle, Btn, Chip } from '../components/ui';
+import SpeakButton from '../components/SpeakButton';
+import { subscribe, type SpeechState } from '../lib/speech';
 import { sendToLab } from '../lib/labBridge';
 
 type Topic = 'all' | 'planimetry' | 'stereometry' | 'volume' | 'surface_area' | 'cross_section' | 'coordinates_vectors' | 'angles' | 'projections';
@@ -50,6 +52,9 @@ export default function Problems() {
   const [correct, setCorrect] = useState<boolean | null>(null);
   const [correctAnswer, setCorrectAnswer] = useState<number | null>(null);
   const [revealed, setRevealed] = useState(0);
+  const [speech, setSpeech] = useState<SpeechState>({ activeId: null, chunkIndex: 0, chunks: [], status: 'idle', voices: [], message: null });
+
+  useEffect(() => subscribe(setSpeech), []);
 
   useEffect(() => {
     let cancelled = false;
@@ -191,8 +196,9 @@ export default function Problems() {
                 {revealed > 0 ? (
                   <ol className="space-y-1 rounded-lg border border-slate-800 bg-slate-950/50 p-3">
                     {detail.solution.slice(0, revealed).map((s, i) => (
-                      <li key={i} className="text-sm text-slate-300">
+                      <li key={i} className={`text-sm text-slate-300 ${speech.activeId === `problem-${detail.id}-${i}` && speech.status === 'speaking' ? 'rounded bg-cyan-400/15 px-1' : ''}`}>
                         <span className="text-cyan-300 mr-1">{i + 1}.</span>{s}
+                        <SpeakButton id={`problem-${detail.id}-${i}`} text={s} className="ml-2 inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[11px] text-slate-200" />
                       </li>
                     ))}
                   </ol>

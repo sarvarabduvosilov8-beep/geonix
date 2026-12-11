@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import Scene3D from '../components/Scene3D';
 import { Btn, Glass, PanelTitle } from '../components/ui';
+import SpeakButton from '../components/SpeakButton';
+import { subscribe, type SpeechState } from '../lib/speech';
 import { computeSection } from '../lib/section';
 import { planeFromAngles } from '../lib/section';
 import { SolidKind, buildSolid } from '../lib/solids';
@@ -213,6 +215,7 @@ export default function Lessons() {
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [stepIndex, setStepIndex] = useState(0);
   const [finished, setFinished] = useState(false);
+  const [speech, setSpeech] = useState<SpeechState>({ activeId: null, chunkIndex: 0, chunks: [], status: 'idle', voices: [], message: null });
 
   useEffect(() => {
     let cancelled = false;
@@ -250,6 +253,8 @@ export default function Lessons() {
     if (!detail) return;
     writeProgress(detail.id, Math.max(readProgress(detail.id), stepIndex + 1));
   }, [detail, stepIndex]);
+
+  useEffect(() => subscribe(setSpeech), []);
 
   useEffect(() => {
     if (!finished || !detail) return;
@@ -311,8 +316,9 @@ export default function Lessons() {
               </Glass>
             ) : step ? (
               <div className="space-y-3">
-                <Glass className="p-4">
+                <Glass className={`p-4 ${speech.activeId === `lesson-${detail?.id}-${stepIndex}` && speech.status === 'speaking' ? 'ring-1 ring-cyan-400/40' : ''}`}>
                   <p className="text-sm leading-relaxed text-slate-200">{step.text}</p>
+                  <SpeakButton id={`lesson-${detail?.id}-${stepIndex}`} text={step.text} />
                 </Glass>
                 <DemoView demo={step.demo} />
                 <div className="flex items-center justify-between gap-2">
@@ -367,7 +373,7 @@ export default function Lessons() {
                 <span className="text-[10px] font-semibold" style={{ color: levelColor(l.level) }}>{levelLabel(l.level)}</span>
               </div>
               <p className="mt-1 text-xs text-slate-400">Mavzu: {topicLabel(l.topic)}</p>
-              <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+              <div className="mb-3 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
                 <div className="h-full rounded-full bg-cyan-400" style={{ width: `${pct}%` }} />
               </div>
               <p className="mt-1 text-[10px] text-slate-500">{prog} / {total} qadam</p>

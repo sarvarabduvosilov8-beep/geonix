@@ -1,4 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
+import SpeakButton from '../components/SpeakButton';
+import SpeechSettings from '../components/SpeechSettings';
+import { splitSentences, subscribe, type SpeechState } from '../lib/speech';
 import Scene3D from '../components/Scene3D';
 import { Btn, Glass, PanelTitle } from '../components/ui';
 import { fmt } from '../lib/format';
@@ -14,8 +17,11 @@ export default function GeometryAI() {
   const [image, setImage] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [speech, setSpeech] = useState<SpeechState>({ activeId: null, chunkIndex: 0, chunks: [], status: 'idle', voices: [], message: null });
   const fileRef = useRef<HTMLInputElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => subscribe(setSpeech), []);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -65,6 +71,7 @@ export default function GeometryAI() {
     <div className="grid gap-4 lg:grid-cols-[1fr_360px]">
       <Glass className="flex h-[calc(100dvh-160px)] flex-col p-4">
         <PanelTitle right={<Btn onClick={() => setMessages([])}>Yangi chat</Btn>}>Geometry AI</PanelTitle>
+        <SpeechSettings />
         <div className="flex-1 space-y-3 overflow-auto pr-1">
           {messages.length === 0 && (
             <div className="text-center text-[12px] text-slate-500">
@@ -78,7 +85,21 @@ export default function GeometryAI() {
                   m.role === 'user' ? 'bg-cyan-400/15 text-white' : 'bg-white/[0.05] text-slate-100'
                 }`}
               >
-                <div className="whitespace-pre-wrap">{m.content}</div>
+                <div className="whitespace-pre-wrap">
+                  {speech.activeId === `ai-${i}` && speech.status === 'speaking'
+                    ? splitSentences(m.content).map((chunk, ci) => (
+                        <span
+                          key={ci}
+                          className={ci === speech.chunkIndex ? 'rounded bg-cyan-400/25 px-0.5 text-cyan-100' : ''}
+                        >
+                          {chunk}{' '}
+                        </span>
+                      ))
+                    : m.content}
+                </div>
+                {m.role === 'assistant' && (
+                  <SpeakButton id={`ai-${i}`} text={m.content} />
+                )}
                 {m.result && (
                   <div className="mt-2 space-y-2 text-[11px]">
                     {m.result.payload.steps.length > 0 && (
