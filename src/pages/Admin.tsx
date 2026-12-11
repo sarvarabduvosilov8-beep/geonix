@@ -1,19 +1,39 @@
 import { useEffect, useState } from 'react';
 import { Glass, PanelTitle, Btn, Stat } from '../components/ui';
 
-type Teacher = { id: string; login_id: string; name: string; active: number; created_at: number; class_count: number; student_count: number };
+type Teacher = {
+  id: string; login_id: string; name: string; active: number; created_at: number;
+  class_count: number; student_count: number; activity_count: number; last_activity_at: number | null;
+};
 type Class = { id: string; name: string; year: string; created_at: number };
-type Student = { id: string; first_name: string; last_name: string; year: string; class_id: string; created_at: number; last_seen_at: number };
-type Activity = { id: number; kind: string; detail: string; score: number; created_at: number };
+type Student = {
+  id: string; first_name: string; last_name: string; year: string; class_id: string;
+  class_name: string | null; teacher_id: string; teacher_name: string | null;
+  created_at: number; last_seen_at: number | null;
+  activity_count: number; score_total: number; last_activity_at: number | null;
+};
+type Activity = { id: number; kind: string; detail: string; score: number | null; created_at: number };
 
 async function api(path: string, opts: RequestInit = {}) {
-  const res = await fetch(path, { credentials: 'include', ...opts, headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) } });
-  const data = await res.json().catch(() => ({}));
-  return { res, data };
+  const controller = new AbortController();
+  const t = setTimeout(() => controller.abort(), 15000);
+  try {
+    const res = await fetch(path, { credentials: 'include', signal: controller.signal, ...opts, headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) } });
+    const data = await res.json().catch(() => ({}));
+    return { res, data };
+  } catch (e) {
+    return { res: { ok: false, status: 0 } as Response, data: { error: String(e) } };
+  } finally {
+    clearTimeout(t);
+  }
 }
+
+const KINDS = ['lesson_done', 'problem_solved', 'game_score', 'model_saved', 'ai_asked'];
 
 export default function Admin() {
   const [me, setMe] = useState<string | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [dataLoading, setDataLoading] = useState(false);
   const [mode, setMode] = useState<'login' | 'setup'>('login');
   const [loginId, setLoginId] = useState('admin');
   const [password, setPassword] = useState('');
@@ -22,22 +42,45 @@ export default function Admin() {
   const [error, setError] = useState('');
   const [teachers, setTeachers] = useState<Teacher[]>([]);
   const [stats, setStats] = useState<any>(null);
+  const [allStudents, setAllStudents] = useState<Student[]>([]);
+  const [topStudents, setTopStudents] = useState<Student[]>([]);
   const [selectedTeacher, setSelectedTeacher] = useState<string | null>(null);
   const [classes, setClasses] = useState<Class[]>([]);
   const [students, setStudents] = useState<Student[]>([]);
   const [activity, setActivity] = useState<Activity[]>([]);
   const [activityFor, setActivityFor] = useState<string | null>(null);
+  const [selectedStudent, setSelectedStudent] = useState<string | null>(null);
   const [newTeacher, setNewTeacher] = useState({ login_id: '', name: '', password: '' });
 
   async function loadMe() {
-    const { res, data } = await api('/api/admin/me');
-    if (res.ok) setMe(data.id);
+    setAuthLoading(true);
+    try {
+      const { res, data } = await api('/api/admin/me');
+      if (res.ok) setMe(data.id);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setAuthLoading(false);
+    }
   }
 
   async function loadAll() {
-    const [t, s] = await Promise.all([api('/api/admin/teachers'), api('/api/admin/stats')]);
-    if (t.res.ok) setTeachers(t.data.teachers || []);
-    if (s.res.ok) setStats(s.data);
+    setDataLoading(true);
+    try {
+      const [t, s, stu, top] = await Promise.all([
+        api('/api/admin/teachers'),
+        api('/api/admin/stats'),
+        api('/api/admin/students'),
+        api('/api/admin/top-students?limit=10')
+      ]);
+      if (t.res.ok) setTeachers(t.data.teachers || []);
+      if (s.res.ok) setStats(s.data);
+      if (stu.res.ok) setAllStudents(stu.data.students || []);
+      if (top.res.ok) setTopStudents(top.data.students || []);
+      if (!t.res.ok || !s.res.ok) setError(t.data?.error || s.data?.error || 'Yuklashda xato');
+    } finally {
+      setDataLoading(false);
+    }
   }
 
   useEffect(() => { loadMe(); }, []);
@@ -63,6 +106,8 @@ export default function Admin() {
     setMe(null);
     setTeachers([]);
     setStats(null);
+    setAllStudents([]);
+    setTopStudents([]);
   }
 
   async function createTeacher() {
@@ -95,19 +140,28 @@ export default function Admin() {
 
   async function openTeacher(id: string) {
     setSelectedTeacher(id);
+    setSelectedStudent(null);
     setActivity([]);
     setActivityFor(null);
     const { res, data } = await api(`/api/admin/teachers/${id}`);
     if (res.ok) {
       setClasses(data.classes || []);
       setStudents(data.students || []);
+    } else {
+      setError(data.error || 'Ochishda xato');
     }
   }
 
   async function loadActivity(sid: string) {
     setActivityFor(sid);
+    setSelectedStudent(sid);
     const { res, data } = await api(`/api/admin/students/${sid}/activity`);
     if (res.ok) setActivity(data.activity || []);
+    else setError(data.error || 'Faoliyat yuklanmadi');
+  }
+
+  if (authLoading) {
+    return <div className="flex h-dvh items-center justify-center text-slate-400">Yuklanmoqda…</div>;
   }
 
   if (!me) {
@@ -137,24 +191,101 @@ export default function Admin() {
     );
   }
 
+  const selectedTeacherObj = teachers.find((t) => t.id === selectedTeacher) || null;
+  const maxKind = Math.max(1, ...(stats?.byKind ? Object.values(stats.byKind) : [0]) as number[]);
+  const maxDay = Math.max(1, ...(stats?.byDay || []).map((d: any) => d.count));
+
   return (
     <div className="h-dvh overflow-y-auto p-4 text-slate-100 thin-scroll">
       <div className="mx-auto max-w-6xl space-y-4">
         <div className="flex items-center justify-between">
           <h1 className="text-xl font-bold">Admin panel</h1>
-          <Btn onClick={logout}>Chiqish ({me})</Btn>
+          <div className="flex items-center gap-2">
+            {dataLoading ? <span className="text-[11px] text-slate-400">Yuklanmoqda…</span> : null}
+            <Btn onClick={logout}>Chiqish ({me})</Btn>
+          </div>
         </div>
+
+        {error ? <p className="text-[11px] text-rose-300">{error}</p> : null}
+
         {stats ? (
-          <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+          <div className="grid grid-cols-2 gap-2 md:grid-cols-3 lg:grid-cols-6">
             <Stat label="O'qituvchilar" value={String(stats.teachers)} />
             <Stat label="Sinflar" value={String(stats.classes)} />
             <Stat label="O'quvchilar" value={String(stats.students)} />
+            <Stat label="Bugun faol" value={String(stats.activeToday)} />
+            <Stat label="Hafta faol" value={String(stats.activeWeek)} />
             <Stat label="Faoliyat" value={String(stats.activity)} />
           </div>
         ) : null}
-        {error ? <p className="text-[11px] text-rose-300">{error}</p> : null}
-        <div className="grid gap-4 lg:grid-cols-[320px_1fr]">
+
+        {stats?.byKind ? (
+          <div className="grid gap-4 lg:grid-cols-2">
+            <Glass className="p-3">
+              <PanelTitle>Faoliyat turi bo'yicha</PanelTitle>
+              <div className="space-y-2">
+                {KINDS.map((k) => {
+                  const v = stats.byKind[k] || 0;
+                  return (
+                    <div key={k}>
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span>{k}</span>
+                        <span className="mono">{v}</span>
+                      </div>
+                      <div className="mt-1 h-2 rounded-full bg-white/10 overflow-hidden">
+                        <div className="h-full bg-cyan-400" style={{ width: `${(v / maxKind) * 100}%` }} />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </Glass>
+            <Glass className="p-3">
+              <PanelTitle>14 kunlik faoliyat</PanelTitle>
+              <div className="flex items-end gap-1 h-32">
+                {(stats.byDay || []).map((d: any, i: number) => (
+                  <div key={i} className="flex-1 flex flex-col items-center justify-end gap-1">
+                    <div className="w-full bg-cyan-400/80 rounded-t" style={{ height: `${Math.max(2, (d.count / maxDay) * 100)}%` }} title={`${d.date}: ${d.count}`} />
+                    <span className="text-[8px] text-slate-500 rotate-[-45deg] origin-top-left">{d.date}</span>
+                  </div>
+                ))}
+              </div>
+            </Glass>
+          </div>
+        ) : null}
+
+        {topStudents.length > 0 ? (
           <Glass className="p-3">
+            <PanelTitle>Top o'quvchilar (ball bo'yicha)</PanelTitle>
+            <div className="overflow-x-auto">
+              <table className="w-full text-[11px]">
+                <thead>
+                  <tr className="text-left text-slate-400">
+                    <th className="py-1">Ism</th>
+                    <th className="py-1">O'qituvchi</th>
+                    <th className="py-1">Faoliyat</th>
+                    <th className="py-1">Ball</th>
+                    <th className="py-1">Oxirgi</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {topStudents.map((s) => (
+                    <tr key={s.id} className="border-t border-white/5">
+                      <td className="py-1">{s.first_name} {s.last_name}</td>
+                      <td className="py-1">{s.teacher_name || '—'}</td>
+                      <td className="py-1 mono">{s.activity_count}</td>
+                      <td className="py-1 mono">{s.score_total}</td>
+                      <td className="py-1">{s.last_activity_at ? new Date(s.last_activity_at).toLocaleDateString() : '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Glass>
+        ) : null}
+
+        <div className="grid gap-4 lg:grid-cols-[320px_1fr]">
+          <Glass className="p-3 space-y-3">
             <PanelTitle>Yangi o'qituvchi</PanelTitle>
             <div className="space-y-2">
               <input value={newTeacher.login_id} onChange={(e) => setNewTeacher({ ...newTeacher, login_id: e.target.value })} placeholder="ID (login)" className="w-full rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-[12px] text-white" />
@@ -163,53 +294,80 @@ export default function Admin() {
               <Btn primary onClick={createTeacher}>Yaratish</Btn>
             </div>
             <PanelTitle>O'qituvchilar</PanelTitle>
-            <div className="space-y-1">
+            <div className="space-y-1 max-h-96 overflow-y-auto thin-scroll">
               {teachers.map((t) => (
-                <div key={t.id} className="rounded-xl border border-white/[0.07] bg-white/[0.03] p-2">
-                  <div className="flex items-center justify-between">
+                <div key={t.id} className={`rounded-xl border p-2 ${selectedTeacher === t.id ? 'border-cyan-300/40 bg-cyan-300/[0.08]' : 'border-white/[0.07] bg-white/[0.03]'}`}>
+                  <div className="flex items-center justify-between gap-2">
                     <button className="text-left text-[12px] font-medium text-cyan-200" onClick={() => openTeacher(t.id)}>{t.name} ({t.login_id})</button>
-                    <span className={`text-[10px] ${t.active ? 'text-emerald-300' : 'text-rose-300'}`}>{t.active ? 'faol' : 'o\'chirilgan'}</span>
+                    <span className={`text-[10px] ${t.active ? 'text-emerald-300' : 'text-rose-300'}`}>{t.active ? 'faol' : "o'chirilgan"}</span>
                   </div>
-                  <div className="text-[10px] text-slate-500">sinflar: {t.class_count} · o'quvchilar: {t.student_count}</div>
-                  <div className="mt-1 flex gap-1">
-                    <Btn onClick={() => toggleTeacher(t)}>{t.active ? 'O\'chirish' : 'Yoqish'}</Btn>
+                  <div className="text-[10px] text-slate-500">sinflar: {t.class_count} · o'quvchilar: {t.student_count} · faoliyat: {t.activity_count}</div>
+                  <div className="text-[9px] text-slate-500">oxirgi faoliyat: {t.last_activity_at ? new Date(t.last_activity_at).toLocaleString() : '—'}</div>
+                  <div className="mt-1 flex flex-wrap gap-1">
+                    <Btn onClick={() => toggleTeacher(t)}>{t.active ? "O'chirish" : 'Yoqish'}</Btn>
                     <Btn onClick={() => resetPassword(t)}>Parolni yangilash</Btn>
                     <Btn onClick={() => deleteTeacher(t)}>O'chirish</Btn>
                   </div>
                 </div>
               ))}
+              {teachers.length === 0 ? <p className="text-[11px] text-slate-500">O'qituvchi yo'q</p> : null}
             </div>
           </Glass>
+
           <Glass className="p-3">
-            <PanelTitle>{selectedTeacher ? 'O\'qituvchi ma\'lumotlari' : 'O\'qituvchini tanlang'}</PanelTitle>
-            {selectedTeacher ? (
+            <PanelTitle>{selectedTeacher ? "O'qituvchi ma'lumotlari" : "O'qituvchini tanlang"}</PanelTitle>
+            {selectedTeacher && selectedTeacherObj ? (
               <div className="space-y-3">
+                <div className="text-[12px]">
+                  <span className="font-medium text-cyan-200">{selectedTeacherObj.name}</span>
+                  <span className="text-slate-400"> ({selectedTeacherObj.login_id})</span>
+                </div>
+
                 <div>
-                  <h3 className="text-[12px] font-medium text-slate-300 mb-1">Sinflar</h3>
+                  <h3 className="text-[12px] font-medium text-slate-300 mb-1">Sinflar ({classes.length})</h3>
                   <div className="space-y-1">
                     {classes.map((c) => <div key={c.id} className="rounded-lg border border-white/[0.07] bg-white/[0.03] px-2 py-1 text-[11px]">{c.name} {c.year ? `(${c.year})` : ''}</div>)}
                     {classes.length === 0 ? <p className="text-[11px] text-slate-500">Sinf yo'q</p> : null}
                   </div>
                 </div>
+
                 <div>
-                  <h3 className="text-[12px] font-medium text-slate-300 mb-1">O'quvchilar</h3>
-                  <div className="space-y-1">
-                    {students.map((s) => (
-                      <div key={s.id} className="rounded-lg border border-white/[0.07] bg-white/[0.03] px-2 py-1">
-                        <div className="flex items-center justify-between">
-                          <span className="text-[11px]">{s.first_name} {s.last_name} {s.year ? `(${s.year})` : ''}</span>
-                          <button className="text-[10px] text-cyan-300 underline" onClick={() => loadActivity(s.id)}>Faoliyat</button>
-                        </div>
-                        <div className="text-[9px] text-slate-500">oxirgi kirish: {s.last_seen_at ? new Date(s.last_seen_at).toLocaleString() : '—'}</div>
-                      </div>
-                    ))}
-                    {students.length === 0 ? <p className="text-[11px] text-slate-500">O'quvchi yo'q</p> : null}
+                  <h3 className="text-[12px] font-medium text-slate-300 mb-1">O'quvchilar ({students.length})</h3>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-[11px]">
+                      <thead>
+                        <tr className="text-left text-slate-400">
+                          <th className="py-1">Ism</th>
+                          <th className="py-1">Sinf</th>
+                          <th className="py-1">Faoliyat</th>
+                          <th className="py-1">Ball</th>
+                          <th className="py-1">Oxirgi</th>
+                          <th className="py-1"></th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {students.map((s) => (
+                          <tr key={s.id} className="border-t border-white/5">
+                            <td className="py-1">{s.first_name} {s.last_name}</td>
+                            <td className="py-1">{s.class_name || '—'}</td>
+                            <td className="py-1 mono">{s.activity_count}</td>
+                            <td className="py-1 mono">{s.score_total}</td>
+                            <td className="py-1">{s.last_seen_at ? new Date(s.last_seen_at).toLocaleDateString() : '—'}</td>
+                            <td className="py-1">
+                              <button className="text-[10px] text-cyan-300 underline" onClick={() => loadActivity(s.id)}>Faoliyat</button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                    {students.length === 0 ? <p className="text-[11px] text-slate-500 mt-1">O'quvchi yo'q</p> : null}
                   </div>
                 </div>
+
                 {activityFor ? (
                   <div>
-                    <h3 className="text-[12px] font-medium text-slate-300 mb-1">Faoliyat</h3>
-                    <div className="max-h-64 overflow-auto space-y-1">
+                    <h3 className="text-[12px] font-medium text-slate-300 mb-1">Faoliyat — {students.find((s) => s.id === selectedStudent)?.first_name}</h3>
+                    <div className="max-h-64 overflow-auto space-y-1 thin-scroll">
                       {activity.map((a) => (
                         <div key={a.id} className="rounded-lg border border-white/[0.07] bg-white/[0.03] px-2 py-1 text-[10px]">
                           <span className="text-cyan-200">{a.kind}</span> {a.detail ? `— ${a.detail}` : ''} {a.score != null ? `(ball: ${a.score})` : ''} <span className="text-slate-500">{new Date(a.created_at).toLocaleString()}</span>
@@ -225,6 +383,37 @@ export default function Admin() {
             )}
           </Glass>
         </div>
+
+        <Glass className="p-3">
+          <PanelTitle>Barcha o'quvchilar ({allStudents.length})</PanelTitle>
+          <div className="overflow-x-auto">
+            <table className="w-full text-[11px]">
+              <thead>
+                <tr className="text-left text-slate-400">
+                  <th className="py-1">Ism</th>
+                  <th className="py-1">Sinf</th>
+                  <th className="py-1">O'qituvchi</th>
+                  <th className="py-1">Faoliyat</th>
+                  <th className="py-1">Ball</th>
+                  <th className="py-1">Oxirgi kirish</th>
+                </tr>
+              </thead>
+              <tbody>
+                {allStudents.map((s) => (
+                  <tr key={s.id} className="border-t border-white/5">
+                    <td className="py-1">{s.first_name} {s.last_name} {s.year ? `(${s.year})` : ''}</td>
+                    <td className="py-1">{s.class_name || '—'}</td>
+                    <td className="py-1">{s.teacher_name || '—'}</td>
+                    <td className="py-1 mono">{s.activity_count}</td>
+                    <td className="py-1 mono">{s.score_total}</td>
+                    <td className="py-1">{s.last_seen_at ? new Date(s.last_seen_at).toLocaleString() : '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {allStudents.length === 0 ? <p className="text-[11px] text-slate-500 mt-2">O'quvchi yo'q</p> : null}
+          </div>
+        </Glass>
       </div>
     </div>
   );
