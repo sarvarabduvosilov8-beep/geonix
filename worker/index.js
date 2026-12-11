@@ -74,6 +74,16 @@ CREATE TABLE IF NOT EXISTS lessons (
   steps TEXT NOT NULL,
   created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS saved_models (
+  id TEXT PRIMARY KEY,
+  student_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  state TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_saved_models_student ON saved_models(student_id);
 CREATE INDEX IF NOT EXISTS idx_lessons_topic ON lessons(topic);
 CREATE INDEX IF NOT EXISTS idx_lessons_level ON lessons(level);`;
 
@@ -417,7 +427,7 @@ async function handleApi(request, env, url) {
     if (!(await checkRateLimit(env, ip))) return json({ error: 'Juda ko\'p urinish. 15 daqiqadan keyin qayta urinib ko\'ring.' }, 429);
     const body = await readJson(request);
     if (!body || !body.login_id || !body.password) return json({ error: 'Ma\'lumot to\'liq emas' }, 400);
-    const t = await env.DB.prepare('SELECT id, password_hash, name, active FROM teachers WHERE login_id = ?').bind(body.login_id).first();
+    const t = await env.DB.prepare('SELECT id, password_hash, name, active FROM teachers WHERE id = ?').bind(body.login_id).first();
     if (!t) return json({ error: 'ID yoki parol noto\'g\'ri' }, 401);
     if (!t.active) return json({ error: 'Hisob o\'chirilgan' }, 403);
     if (!(await verifyPassword(body.password, t.password_hash))) return json({ error: 'ID yoki parol noto\'g\'ri' }, 401);
@@ -677,6 +687,50 @@ async function handleApi(request, env, url) {
         .bind(l.id, l.title, l.topic, l.level, JSON.stringify(l.steps), now).run();
     }
     return json({ ok: true, count: LESSON_SEED.length });
+  }
+
+  // Student saved models list
+  if (path === '/api/student/models' && method === 'GET') {
+    const sess = await getSession(request, env);
+    if (!sess || sess.role !== 'student') return json({ error: 'Ruxsat yo\'q' }, 401);
+    const res = await env.DB.prepare('SELECT id, name, created_at, updated_at FROM saved_models WHERE student_id = ? ORDER BY updated_at DESC').bind(sess.studentId).all();
+    return json({ models: res.results || [] });
+  }
+  if (path === '/api/student/models' && method === 'POST') {
+    const sess = await getSession(request, env);
+    if (!sess || sess.role !== 'student') return json({ error: 'Ruxsat yo\'q' }, 401);
+    const body = await readJson(request);
+    if (!body || !body.name || !body.state) return json({ error: 'Ma\'lumot to\'liq emas' }, 400);
+    const id = newId();
+    const now = Date.now();
+    await env.DB.prepare('INSERT INTO saved_models (id, student_id, name, state, created_at, updated_at) VALUES (?,?,?,?,?,?)').bind(id, sess.studentId, body.name, JSON.stringify(body.state), now, now).run();
+    await env.DB.prepare('INSERT INTO student_activity (student_id, kind, detail, score, created_at) VALUES (?,?,?,?,?)').bind(sess.studentId, 'model_saved', body.name, null, now).run();
+    return json({ id, name: body.name, created_at: now, updated_at: now });
+  }
+  const savedModelMatch = path.match(/^\/api\/student\/models\/([^/]+)$/);
+  if (savedModelMatch) {
+    const sess = await getSession(request, env);
+    if (!sess || sess.role !== 'student') return json({ error: 'Ruxsat yo\'q' }, 401);
+    const mid = decodeURIComponent(savedModelMatch[1]);
+    if (method === 'GET') {
+      const row = await env.DB.prepare('SELECT id, name, state, created_at, updated_at FROM saved_models WHERE id = ? AND student_id = ?').bind(mid, sess.studentId).first();
+      if (!row) return json({ error: 'Topilmadi' }, 404);
+      let state = null;
+      try { state = JSON.parse(row.state); } catch { state = null; }
+      return json({ model: { id: row.id, name: row.name, state, created_at: row.created_at, updated_at: row.updated_at } });
+    }
+    if (method === 'PATCH') {
+      const body = await readJson(request);
+      const row = await env.DB.prepare('SELECT id FROM saved_models WHERE id = ? AND student_id = ?').bind(mid, sess.studentId).first();
+      if (!row) return json({ error: 'Topilmadi' }, 404);
+      if (body?.name) await env.DB.prepare('UPDATE saved_models SET name = ?, updated_at = ? WHERE id = ?').bind(body.name, Date.now(), mid).run();
+      if (body?.state) await env.DB.prepare('UPDATE saved_models SET state = ?, updated_at = ? WHERE id = ?').bind(JSON.stringify(body.state), Date.now(), mid).run();
+      return json({ ok: true });
+    }
+    if (method === 'DELETE') {
+      await env.DB.prepare('DELETE FROM saved_models WHERE id = ? AND student_id = ?').bind(mid, sess.studentId).run();
+      return json({ ok: true });
+    }
   }
 
   return json({ error: 'Topilmadi' }, 404);
