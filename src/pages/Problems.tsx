@@ -1,211 +1,207 @@
-import { useMemo, useState } from 'react';
-import Scene3D from '../components/Scene3D';
-import { Btn, Chip, Glass, PanelTitle, Slider } from '../components/ui';
-import { fmt } from '../lib/format';
-import { evaluateAnswer } from '../lib/metrics';
-import { LEVELS, Level, PROBLEMS, Problem } from '../lib/problems';
-import { buildSolid } from '../lib/solids';
+import { useEffect, useMemo, useState } from 'react';
+import { Glass, PanelTitle, Btn, Chip } from '../components/ui';
+import { sendToLab } from '../lib/labBridge';
+
+type Topic = 'all' | 'planimetry' | 'stereometry' | 'volume' | 'surface_area' | 'cross_section' | 'coordinates_vectors' | 'angles' | 'projections';
+type Level = 'all' | 'oson' | 'orta' | 'qiyin';
+
+interface ProblemSummary { id: string; title: string; topic: string; level: string; }
+interface SolidRef { kind: string; params: Record<string, number>; }
+interface ProblemDetail {
+  id: string;
+  title: string;
+  statement: string;
+  topic: string;
+  level: string;
+  solution: string[];
+  solid: SolidRef | null;
+}
+
+const TOPICS: { id: Topic; label: string }[] = [
+  { id: 'all', label: 'Barchasi' },
+  { id: 'planimetry', label: 'Planimetriya' },
+  { id: 'stereometry', label: 'Stereometriya' },
+  { id: 'volume', label: 'Hajm' },
+  { id: 'surface_area', label: 'Sirt yuzasi' },
+  { id: 'cross_section', label: 'Kesimlar' },
+  { id: 'coordinates_vectors', label: 'Koordinatalar' },
+  { id: 'angles', label: 'Burchaklar' },
+  { id: 'projections', label: 'Proyeksiyalar' },
+];
+
+const LEVELS: { id: Level; label: string; color: string }[] = [
+  { id: 'all', label: 'Barchasi', color: '#94a3b8' },
+  { id: 'oson', label: 'Oson', color: '#4ade80' },
+  { id: 'orta', label: "O'rta", color: '#facc15' },
+  { id: 'qiyin', label: 'Qiyin', color: '#f472b6' },
+];
 
 export default function Problems() {
-  const [level, setLevel] = useState<Level | 'all'>('all');
-  const [activeId, setActiveId] = useState(PROBLEMS[0].id);
-  const [states, setStates] = useState<Record<string, { params: Record<string, number>; input: string; checked: boolean; showSolution: boolean }>>({});
+  const [topic, setTopic] = useState<Topic>('all');
+  const [level, setLevel] = useState<Level>('all');
+  const [search, setSearch] = useState('');
+  const [list, setList] = useState<ProblemSummary[]>([]);
+  const [loadingList, setLoadingList] = useState(false);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [detail, setDetail] = useState<ProblemDetail | null>(null);
+  const [loadingDetail, setLoadingDetail] = useState(false);
+  const [answerInput, setAnswerInput] = useState('');
+  const [checked, setChecked] = useState(false);
+  const [correct, setCorrect] = useState<boolean | null>(null);
+  const [correctAnswer, setCorrectAnswer] = useState<number | null>(null);
+  const [revealed, setRevealed] = useState(0);
 
-  const problem = PROBLEMS.find((p) => p.id === activeId) ?? PROBLEMS[0];
+  useEffect(() => {
+    let cancelled = false;
+    setLoadingList(true);
+    const params = new URLSearchParams();
+    if (topic !== 'all') params.set('topic', topic);
+    if (level !== 'all') params.set('level', level);
+    if (search.trim()) params.set('q', search.trim());
+    fetch('/api/problems?' + params.toString())
+      .then((r) => r.json())
+      .then((d) => {
+        if (cancelled) return;
+        const items = (d.problems || []) as ProblemSummary[];
+        setList(items);
+        if (items.length && !selectedId) setSelectedId(items[0].id);
+      })
+      .catch(() => { if (!cancelled) setList([]); })
+      .finally(() => { if (!cancelled) setLoadingList(false); });
+    return () => { cancelled = true; };
+  }, [topic, level, search]);
 
-  const state =
-    states[problem.id] ?? {
-      params: { ...problem.params },
-      input: '',
-      checked: false,
-      showSolution: false
-    };
+  useEffect(() => {
+    if (!selectedId) { setDetail(null); return; }
+    let cancelled = false;
+    setLoadingDetail(true);
+    setAnswerInput('');
+    setChecked(false);
+    setCorrect(null);
+    setCorrectAnswer(null);
+    setRevealed(0);
+    fetch('/api/problems/' + encodeURIComponent(selectedId))
+      .then((r) => r.json())
+      .then((d) => { if (!cancelled && d.problem) setDetail(d.problem as ProblemDetail); })
+      .catch(() => { if (!cancelled) setDetail(null); })
+      .finally(() => { if (!cancelled) setLoadingDetail(false); });
+    return () => { cancelled = true; };
+  }, [selectedId]);
 
-  const setState = (patch: Partial<typeof state>) =>
-    setStates((prev) => ({ ...prev, [problem.id]: { ...state, ...patch } }));
+  const levelColor = useMemo(() => LEVELS.find((l) => l.id === (detail?.level as Level))?.color || '#94a3b8', [detail]);
 
-  const solid = useMemo(() => buildSolid(problem.kind, state.params), [problem.kind, state.params]);
-  const answer = useMemo(() => evaluateAnswer(problem.answerExpr, state.params) ?? 0, [problem.answerExpr, state.params]);
-  const userValue = useMemo(() => {
-    if (!state.input.trim()) return null;
-    const cleaned = state.input
-      .replace(/π/g, 'pi')
-      .replace(/,/g, '.')
-      .replace(/[^0-9eE+\-*/(). a-zA-Z]/g, '')
-      .trim();
-    if (!cleaned) return null;
-    return evaluateAnswer(cleaned, {});
-  }, [state.input]);
+  const checkAnswer = async () => {
+    if (!detail) return;
+    const user = Number(answerInput.replace(',', '.'));
+    try {
+      const res = await fetch('/api/problems/' + encodeURIComponent(detail.id) + '/check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ answer: user }),
+      });
+      const d = await res.json();
+      setCorrect(Boolean(d.correct));
+      setCorrectAnswer(typeof d.correctAnswer === 'number' ? d.correctAnswer : null);
+      setChecked(true);
+      fetch('/api/student/activity', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind: d.correct ? 'problem_solved' : 'problem_attempt', detail: detail.id, score: d.correct ? 1 : 0 }),
+      }).catch(() => {});
+    } catch {
+      setCorrect(false);
+      setChecked(true);
+    }
+  };
 
-  const correct = userValue !== null && Math.abs(userValue - answer) <= Math.max(0.02, Math.abs(answer) * 0.011);
-
-  const filtered = level === 'all' ? PROBLEMS : PROBLEMS.filter((p) => p.level === level);
-
-  const select = (p: Problem) => {
-    setActiveId(p.id);
-    setStates((prev) => ({
-      ...prev,
-      [p.id]: prev[p.id] ?? { params: { ...p.params }, input: '', checked: false, showSolution: false }
-    }));
+  const openInLab = () => {
+    if (!detail?.solid) return;
+    const kind = detail.solid.kind as any;
+    sendToLab({ kind, params: detail.solid.params || {}, planes: [], title: detail.title });
   };
 
   return (
-    <div className="h-full overflow-y-auto px-3 pb-6 pt-3 lg:grid lg:h-full lg:grid-cols-[310px_minmax(0,1fr)_360px] lg:gap-3 lg:overflow-hidden thin-scroll">
-      <aside className="mb-3 space-y-3 lg:mb-0 lg:min-h-0 lg:overflow-y-auto lg:pr-0.5 thin-scroll">
-        <Glass className="p-3">
-          <PanelTitle>Daraja</PanelTitle>
-          <div className="flex flex-wrap gap-1.5">
-            <Chip active={level === 'all'} onClick={() => setLevel('all')}>
-              Barchasi
-            </Chip>
-            {LEVELS.map((l) => (
-              <Chip key={l.id} active={level === l.id} onClick={() => setLevel(l.id)}>
-                <span className="mr-1 inline-block h-1.5 w-1.5 rounded-full" style={{ background: l.color }} />
-                {l.name}
-              </Chip>
+    <div className="h-full overflow-y-auto bg-slate-950 text-slate-100 p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] thin-scroll">
+      <div className="mb-3 flex items-center justify-between">
+        <div>
+          <h1 className="text-2xl font-bold">Masalalar</h1>
+          <p className="text-sm text-slate-400">Geometriya masalalari banki: {list.length} ta</p>
+        </div>
+      </div>
+
+      <div className="mb-3 flex flex-wrap gap-2">
+        <select value={topic} onChange={(e) => setTopic(e.target.value as Topic)} className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm">
+          {TOPICS.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+        </select>
+        <select value={level} onChange={(e) => setLevel(e.target.value as Level)} className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm">
+          {LEVELS.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
+        </select>
+        <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Qidirish..." className="min-w-[160px] flex-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm" />
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-[260px_1fr] gap-4">
+        <div className="bg-slate-900/60 rounded-xl border border-slate-800 p-3 lg:max-h-[75vh] lg:overflow-auto">
+          {loadingList ? <div className="text-sm text-slate-400">Yuklanmoqda…</div> : null}
+          {!loadingList && list.length === 0 ? <div className="text-sm text-slate-400">Masala topilmadi.</div> : null}
+          <div className="space-y-1">
+            {list.map((p) => (
+              <button key={p.id} onClick={() => setSelectedId(p.id)}
+                className={`w-full text-left px-3 py-2 rounded-lg text-sm transition ${selectedId === p.id ? 'bg-cyan-600/30 text-cyan-200 border border-cyan-500/40' : 'hover:bg-slate-800 border border-transparent'}`}>
+                <div className="flex items-center justify-between gap-2">
+                  <span>{p.title}</span>
+                  <span className="text-[10px] text-slate-400">{p.level}</span>
+                </div>
+              </button>
             ))}
           </div>
-        </Glass>
+        </div>
 
-        <Glass className="p-2">
-          <div className="max-h-[42vh] space-y-1 overflow-y-auto thin-scroll lg:max-h-none">
-            {filtered.map((p) => {
-              const lv = LEVELS.find((l) => l.id === p.level)!;
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => select(p)}
-                  className={`w-full rounded-xl border px-2.5 py-2 text-left transition-colors ${
-                    activeId === p.id
-                      ? 'border-cyan-300/40 bg-cyan-300/10'
-                      : 'border-white/[0.06] bg-white/[0.02] hover:bg-white/[0.05]'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[12px] font-medium text-slate-100">{p.title}</span>
-                    <span className="shrink-0 text-[9px] font-semibold" style={{ color: lv.color }}>
-                      {lv.name}
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </Glass>
-      </aside>
-
-      <section className="relative mb-3 h-[40dvh] min-h-[270px] lg:mb-0 lg:h-full">
-        <Glass className="h-full overflow-hidden">
-          <Scene3D
-            items={[{ id: 'p', solid, showEdges: true, opacity: 0.38, color: '#9ff0ff' }]}
-            view="free"
-            showGrid
-            showAxes
-          />
-          <div className="pointer-events-none absolute bottom-2 left-2 rounded-lg border border-white/10 bg-black/40 px-2 py-1 text-[10px] text-slate-300 backdrop-blur-xl">
-            {problem.title} · modelni aylantiring
-          </div>
-        </Glass>
-      </section>
-
-      <aside className="space-y-3 lg:min-h-0 lg:overflow-y-auto lg:pl-0.5 thin-scroll">
-        <Glass className="p-3.5">
-          <PanelTitle
-            right={
-              <span
-                className="text-[9.5px] font-semibold uppercase"
-                style={{ color: LEVELS.find((l) => l.id === problem.level)?.color }}
-              >
-                {LEVELS.find((l) => l.id === problem.level)?.name}
-              </span>
-            }
-          >
-            Masala
-          </PanelTitle>
-          <p className="text-[12.5px] leading-relaxed text-slate-200">{problem.text}</p>
-
-          <div className="mt-3 border-t border-white/[0.07] pt-2">
-            <PanelTitle>O‘lchamlarni o‘zgartiring</PanelTitle>
-            {problem.controls.map((c) => (
-              <Slider
-                key={c.key}
-                label={c.label}
-                value={state.params[c.key] ?? c.def}
-                min={c.min}
-                max={c.max}
-                step={c.step}
-                onChange={(v) => {
-                  const next = { ...state.params, [c.key]: v };
-                  if (problem.cubeSync && c.key === 'a') {
-                    next.b = v;
-                    next.c = v;
-                  }
-                  setState({ params: next, checked: false });
-                }}
-              />
-            ))}
-            <Btn
-              onClick={() => setState({ params: { ...problem.params }, input: '', checked: false, showSolution: false })}
-              className="mt-1 w-full justify-center text-[11.5px]"
-            >
-              Boshlang‘ich qiymatlar
-            </Btn>
-          </div>
-
-          <div className="mt-3 border-t border-white/[0.07] pt-3">
-            <p className="mb-1.5 text-[12.5px] font-medium text-cyan-100">{problem.question}</p>
-            <div className="flex gap-1.5">
-              <input
-                value={state.input}
-                onChange={(e) => setState({ input: e.target.value, checked: false })}
-                placeholder="javob…"
-                inputMode="decimal"
-                className="mono min-w-0 flex-1 rounded-xl border border-white/10 bg-black/35 px-3 py-2 text-[13px] text-white outline-none transition-colors placeholder:text-slate-600 focus:border-cyan-300/50"
-              />
-              <Btn primary onClick={() => { setState({ checked: true }); if (userValue !== null && Math.abs(userValue - answer) <= Math.max(0.02, Math.abs(answer) * 0.011)) { fetch('/api/student/activity', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'problem_solved', detail: problem.id, score: 1 }) }).catch(() => {}); } }} className="shrink-0">
-                Tekshirish
-              </Btn>
-            </div>
-            {state.checked ? (
-              <div
-                className={`mt-2 rounded-xl border px-3 py-2 text-[12px] ${
-                  correct
-                    ? 'border-emerald-300/35 bg-emerald-400/10 text-emerald-200'
-                    : 'border-rose-300/35 bg-rose-400/10 text-rose-200'
-                }`}
-              >
-                {correct
-                  ? `To‘g‘ri! Javob ${fmt(answer, 2)} ${problem.unit}`
-                  : userValue === null
-                  ? 'Javobni kiriting yoki ifoda yozing (masalan 2*pi*3^2)'
-                  : `Hali to‘g‘ri emas. ${problem.unit} birligini tekshiring va formulani qayta ko‘rib chiqing.`}
+        <div className="bg-slate-900/60 rounded-xl border border-slate-800 p-4 space-y-3 lg:max-h-[75vh] lg:overflow-auto">
+          {loadingDetail ? <div className="text-sm text-slate-400">Yuklanmoqda…</div> : null}
+          {!loadingDetail && !detail ? <div className="text-sm text-slate-400">Masala tanlang.</div> : null}
+          {detail ? (
+            <>
+              <div className="flex items-center justify-between">
+                <h2 className="text-lg font-semibold text-cyan-300">{detail.title}</h2>
+                <span className="text-xs font-semibold" style={{ color: levelColor }}>{detail.level}</span>
               </div>
-            ) : null}
-            <div className="mt-2 flex items-center gap-1.5">
-              <Btn onClick={() => setState({ showSolution: !state.showSolution })} className="text-[11.5px]">
-                {state.showSolution ? 'Yechimni yashirish' : 'Yechimni ko‘rsatish'}
-              </Btn>
-              <Btn
-                onClick={() => setState({ input: answer.toFixed(2).replace('.', ','), checked: true })}
-                className="text-[11.5px]"
-              >
-                Javobni to‘ldirish
-              </Btn>
-            </div>
-            {state.showSolution ? (
-              <ol className="mt-2 space-y-1 rounded-xl border border-white/[0.08] bg-black/30 px-3 py-2">
-                {problem.solution(state.params, answer).map((s, i) => (
-                  <li key={i} className="mono flex gap-2 text-[11.5px] leading-relaxed text-slate-300">
-                    <span className="text-cyan-300">{i + 1}.</span>
-                    <span className={i === 0 ? 'text-slate-200' : ''}>{s}</span>
-                  </li>
-                ))}
-              </ol>
-            ) : null}
-          </div>
-        </Glass>
-      </aside>
+              <p className="text-sm text-slate-300">Mavzu: {detail.topic}</p>
+              <p className="text-sm text-slate-200 leading-relaxed">{detail.statement}</p>
+
+              {detail.solid ? (
+                <Btn onClick={openInLab} className="text-[11.5px]">3D labda ochish</Btn>
+              ) : null}
+
+              <div className="border-t border-slate-800 pt-3 space-y-2">
+                <div className="flex gap-2">
+                  <input value={answerInput} onChange={(e) => setAnswerInput(e.target.value)} placeholder="Javob..." inputMode="decimal"
+                    className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm" />
+                  <Btn primary onClick={checkAnswer}>Tekshirish</Btn>
+                </div>
+                {checked ? (
+                  <div className={`rounded-lg border px-3 py-2 text-sm ${correct ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200' : 'border-rose-500/40 bg-rose-500/10 text-rose-200'}`}>
+                    {correct ? 'To‘g‘ri!' : 'Noto‘g‘ri.'}
+                    {correctAnswer !== null ? ` To‘g‘ri javob: ${correctAnswer}` : ''}
+                  </div>
+                ) : null}
+                <Btn onClick={() => setRevealed((v) => Math.min(v + 1, detail.solution.length))}>
+                  {revealed === 0 ? 'Yechimni ko‘rsatish' : 'Keyingi qadam'}
+                </Btn>
+                {revealed > 0 ? (
+                  <ol className="space-y-1 rounded-lg border border-slate-800 bg-slate-950/50 p-3">
+                    {detail.solution.slice(0, revealed).map((s, i) => (
+                      <li key={i} className="text-sm text-slate-300">
+                        <span className="text-cyan-300 mr-1">{i + 1}.</span>{s}
+                      </li>
+                    ))}
+                  </ol>
+                ) : null}
+              </div>
+            </>
+          ) : null}
+        </div>
+      </div>
     </div>
   );
 }

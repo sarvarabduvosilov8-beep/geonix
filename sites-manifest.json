@@ -2,8 +2,21 @@
   "entrypoint": "worker/index.js",
   "compatibilityDate": "2026-12-01",
   "modules": [
-    { "name": "worker/index.js", "type": "esm", "path": "worker/index.js" },
-    { "name": "worker/ai.js", "type": "esm", "path": "worker/ai.js" }
+    {
+      "name": "worker/index.js",
+      "type": "esm",
+      "path": "worker/index.js"
+    },
+    {
+      "name": "worker/ai.js",
+      "type": "esm",
+      "path": "worker/ai.js"
+    },
+    {
+      "name": "worker/problemsSeed.js",
+      "type": "esm",
+      "path": "worker/problemsSeed.js"
+    }
   ],
   "assetsDirectory": "dist",
   "spa": true
