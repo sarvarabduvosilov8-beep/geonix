@@ -134,7 +134,7 @@ export default function Teacher() {
     return (
       <div className="flex h-dvh items-center justify-center overflow-y-auto px-4">
         <Glass className="w-full max-w-md p-5">
-          <PanelTitle>O'qituvchi kirish</PanelTitle>
+          <h1 className="mb-3 text-xl font-bold">O'qituvchi kirish</h1>
           <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); login(); }}>
             <input value={loginId} onChange={(e) => setLoginId(e.target.value)} placeholder="ID (login)" autoComplete="username" className="w-full rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-[12px] text-white" />
             <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Parol" autoComplete="current-password" className="w-full rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-[12px] text-white" />
