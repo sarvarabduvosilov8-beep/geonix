@@ -225,11 +225,29 @@ async function handleApi(request, env, url) {
     const classes = await env.DB.prepare('SELECT COUNT(*) AS c FROM classes').first();
     const students = await env.DB.prepare('SELECT COUNT(*) AS c FROM students').first();
     const activity = await env.DB.prepare('SELECT COUNT(*) AS c FROM student_activity').first();
+    const activeToday = await env.DB.prepare('SELECT COUNT(*) AS c FROM students WHERE last_seen_at >= ?').bind(Date.now() - 86400000).first();
+    const activeWeek = await env.DB.prepare('SELECT COUNT(*) AS c FROM students WHERE last_seen_at >= ?').bind(Date.now() - 7 * 86400000).first();
+    const kindRows = await env.DB.prepare('SELECT kind, COUNT(*) AS c FROM student_activity GROUP BY kind').all();
+    const byKind = { lesson_done: 0, problem_solved: 0, game_score: 0, model_saved: 0, ai_asked: 0 };
+    for (const r of (kindRows.results || [])) byKind[r.kind] = (byKind[r.kind] || 0) + (r.c || 0);
+    const since = Date.now() - 13 * 86400000;
+    const dayRows = await env.DB.prepare("SELECT date(created_at/1000,'unixepoch') AS d, COUNT(*) AS c FROM student_activity WHERE created_at >= ? GROUP BY d").bind(since).all();
+    const dayMap = new Map((dayRows.results || []).map((r) => [r.d, r.c]));
+    const byDay = [];
+    for (let i = 13; i >= 0; i--) {
+      const d = new Date(Date.now() - i * 86400000);
+      const key = d.toISOString().slice(0, 10);
+      byDay.push({ date: key.slice(5), count: dayMap.get(key) || 0 });
+    }
     return json({
       teachers: teachers.c,
       classes: classes.c,
       students: students.c,
-      activity: activity.c
+      activity: activity.c,
+      activeToday: activeToday.c,
+      activeWeek: activeWeek.c,
+      byKind,
+      byDay
     });
   }
 
@@ -239,7 +257,9 @@ async function handleApi(request, env, url) {
     if (!sess || sess.role !== 'admin') return json({ error: 'Ruxsat yo\'q' }, 401);
     const res = await env.DB.prepare(`SELECT t.id, t.login_id, t.name, t.active, t.created_at,
       (SELECT COUNT(*) FROM classes c WHERE c.teacher_id = t.id) AS class_count,
-      (SELECT COUNT(*) FROM students s WHERE s.teacher_id = t.id) AS student_count
+      (SELECT COUNT(*) FROM students s WHERE s.teacher_id = t.id) AS student_count,
+      (SELECT COUNT(*) FROM student_activity a JOIN students s ON s.id = a.student_id WHERE s.teacher_id = t.id) AS activity_count,
+      (SELECT MAX(a.created_at) FROM student_activity a JOIN students s ON s.id = a.student_id WHERE s.teacher_id = t.id) AS last_activity_at
       FROM teachers t ORDER BY t.created_at DESC`).all();
     return json({ teachers: res.results || [] });
   }
@@ -269,7 +289,12 @@ async function handleApi(request, env, url) {
       const t = await env.DB.prepare('SELECT id, login_id, name, active, created_at FROM teachers WHERE id = ?').bind(tid).first();
       if (!t) return json({ error: 'Topilmadi' }, 404);
       const classes = await env.DB.prepare('SELECT id, name, year, created_at FROM classes WHERE teacher_id = ?').bind(tid).all();
-      const students = await env.DB.prepare('SELECT id, first_name, last_name, year, class_id, join_token, created_at, last_seen_at FROM students WHERE teacher_id = ?').bind(tid).all();
+      const students = await env.DB.prepare(`SELECT s.id, s.first_name, s.last_name, s.year, s.class_id, s.join_token, s.created_at, s.last_seen_at,
+        c.name AS class_name,
+        (SELECT COUNT(*) FROM student_activity a WHERE a.student_id = s.id) AS activity_count,
+        (SELECT COALESCE(SUM(a.score),0) FROM student_activity a WHERE a.student_id = s.id) AS score_total,
+        (SELECT MAX(a.created_at) FROM student_activity a WHERE a.student_id = s.id) AS last_activity_at
+        FROM students s LEFT JOIN classes c ON c.id = s.class_id WHERE s.teacher_id = ?`).bind(tid).all();
       return json({ teacher: t, classes: classes.results || [], students: students.results || [] });
     }
     if (method === 'PATCH') {
@@ -306,7 +331,12 @@ async function handleApi(request, env, url) {
     const sess = await getSession(request, env);
     if (!sess || sess.role !== 'admin') return json({ error: 'Ruxsat yo\'q' }, 401);
     const teacherId = url.searchParams.get('teacher_id');
-    let q = 'SELECT s.id, s.first_name, s.last_name, s.year, s.class_id, s.teacher_id, s.created_at, s.last_seen_at, t.name AS teacher_name FROM students s LEFT JOIN teachers t ON t.id = s.teacher_id';
+    let q = `SELECT s.id, s.first_name, s.last_name, s.year, s.class_id, s.teacher_id, s.created_at, s.last_seen_at,
+      t.name AS teacher_name, c.name AS class_name,
+      (SELECT COUNT(*) FROM student_activity a WHERE a.student_id = s.id) AS activity_count,
+      (SELECT COALESCE(SUM(a.score),0) FROM student_activity a WHERE a.student_id = s.id) AS score_total,
+      (SELECT MAX(a.created_at) FROM student_activity a WHERE a.student_id = s.id) AS last_activity_at
+      FROM students s LEFT JOIN teachers t ON t.id = s.teacher_id LEFT JOIN classes c ON c.id = s.class_id`;
     const binds = [];
     if (teacherId) { q += ' WHERE s.teacher_id = ?'; binds.push(teacherId); }
     q += ' ORDER BY s.created_at DESC';
@@ -323,6 +353,21 @@ async function handleApi(request, env, url) {
     const sid = decodeURIComponent(adminActMatch[1]);
     const res = await env.DB.prepare('SELECT id, kind, detail, score, created_at FROM student_activity WHERE student_id = ? ORDER BY created_at DESC LIMIT 200').bind(sid).all();
     return json({ activity: res.results || [] });
+  }
+
+  // Admin top students by score
+  if (path === '/api/admin/top-students' && method === 'GET') {
+    const sess = await getSession(request, env);
+    if (!sess || sess.role !== 'admin') return json({ error: 'Ruxsat yo\'q' }, 401);
+    const limit = Math.min(parseInt(url.searchParams.get('limit') || '10', 10) || 10, 50);
+    const res = await env.DB.prepare(`SELECT s.id, s.first_name, s.last_name, s.year, s.teacher_id,
+      t.name AS teacher_name,
+      (SELECT COUNT(*) FROM student_activity a WHERE a.student_id = s.id) AS activity_count,
+      (SELECT COALESCE(SUM(a.score),0) FROM student_activity a WHERE a.student_id = s.id) AS score_total,
+      (SELECT MAX(a.created_at) FROM student_activity a WHERE a.student_id = s.id) AS last_activity_at
+      FROM students s LEFT JOIN teachers t ON t.id = s.teacher_id
+      ORDER BY score_total DESC, activity_count DESC LIMIT ?`).bind(limit).all();
+    return json({ students: res.results || [] });
   }
 
   // Teacher login
@@ -384,10 +429,21 @@ async function handleApi(request, env, url) {
     const sess = await getSession(request, env);
     if (!sess || sess.role !== 'teacher') return json({ error: 'Ruxsat yo\'q' }, 401);
     const classId = url.searchParams.get('class_id');
-    let q = 'SELECT id, first_name, last_name, year, class_id, join_token, created_at, last_seen_at FROM students WHERE teacher_id = ?';
+    let q = `SELECT s.id, s.first_name, s.last_name, s.year, s.class_id, s.join_token, s.created_at, s.last_seen_at,
+      c.name AS class_name,
+      (SELECT COUNT(*) FROM student_activity a WHERE a.student_id = s.id) AS activity_count,
+      (SELECT COUNT(*) FROM student_activity a WHERE a.student_id = s.id AND a.kind = 'lesson_done') AS lessons,
+      (SELECT COUNT(*) FROM student_activity a WHERE a.student_id = s.id AND a.kind = 'problem_solved') AS problems,
+      (SELECT COUNT(*) FROM student_activity a WHERE a.student_id = s.id AND a.kind = 'model_saved') AS models,
+      (SELECT COUNT(*) FROM student_activity a WHERE a.student_id = s.id AND a.kind = 'ai_asked') AS ai,
+      (SELECT COUNT(*) FROM student_activity a WHERE a.student_id = s.id AND a.kind = 'game_score') AS game_count,
+      (SELECT COALESCE(SUM(a.score),0) FROM student_activity a WHERE a.student_id = s.id AND a.kind = 'game_score') AS game_score,
+      (SELECT COALESCE(SUM(a.score),0) FROM student_activity a WHERE a.student_id = s.id) AS score_total,
+      (SELECT MAX(a.created_at) FROM student_activity a WHERE a.student_id = s.id) AS last_activity_at
+      FROM students s LEFT JOIN classes c ON c.id = s.class_id WHERE s.teacher_id = ?`;
     const binds = [sess.userId];
-    if (classId) { q += ' AND class_id = ?'; binds.push(classId); }
-    q += ' ORDER BY created_at DESC';
+    if (classId) { q += ' AND s.class_id = ?'; binds.push(classId); }
+    q += ' ORDER BY s.created_at DESC';
     const res = await env.DB.prepare(q).bind(...binds).all();
     return json({ students: res.results || [] });
   }
@@ -421,6 +477,34 @@ async function handleApi(request, env, url) {
     if (!own) return json({ error: 'Ruxsat yo\'q' }, 403);
     const res = await env.DB.prepare('SELECT id, kind, detail, score, created_at FROM student_activity WHERE student_id = ? ORDER BY created_at DESC LIMIT 200').bind(sid).all();
     return json({ activity: res.results || [] });
+  }
+
+  // Teacher summary (classes, students aggregates, activity by day)
+  if (path === '/api/teacher/summary' && method === 'GET') {
+    const sess = await getSession(request, env);
+    if (!sess || sess.role !== 'teacher') return json({ error: 'Ruxsat yo\'q' }, 401);
+    const classes = await env.DB.prepare('SELECT id, name, year, created_at FROM classes WHERE teacher_id = ? ORDER BY created_at DESC').bind(sess.userId).all();
+    const students = await env.DB.prepare(`SELECT s.id, s.first_name, s.last_name, s.year, s.class_id, s.join_token, s.last_seen_at,
+      c.name AS class_name,
+      (SELECT COUNT(*) FROM student_activity a WHERE a.student_id = s.id) AS activity_count,
+      (SELECT COUNT(*) FROM student_activity a WHERE a.student_id = s.id AND a.kind = 'lesson_done') AS lessons,
+      (SELECT COUNT(*) FROM student_activity a WHERE a.student_id = s.id AND a.kind = 'problem_solved') AS problems,
+      (SELECT COUNT(*) FROM student_activity a WHERE a.student_id = s.id AND a.kind = 'model_saved') AS models,
+      (SELECT COUNT(*) FROM student_activity a WHERE a.student_id = s.id AND a.kind = 'ai_asked') AS ai,
+      (SELECT COALESCE(SUM(a.score),0) FROM student_activity a WHERE a.student_id = s.id AND a.kind = 'game_score') AS game_score,
+      (SELECT COALESCE(SUM(a.score),0) FROM student_activity a WHERE a.student_id = s.id) AS score_total,
+      (SELECT MAX(a.created_at) FROM student_activity a WHERE a.student_id = s.id) AS last_activity_at
+      FROM students s LEFT JOIN classes c ON c.id = s.class_id WHERE s.teacher_id = ? ORDER BY s.created_at DESC`).bind(sess.userId).all();
+    const since = Date.now() - 13 * 86400000;
+    const dayRows = await env.DB.prepare("SELECT date(a.created_at/1000,'unixepoch') AS d, COUNT(*) AS c FROM student_activity a JOIN students s ON s.id = a.student_id WHERE s.teacher_id = ? AND a.created_at >= ? GROUP BY d").bind(sess.userId, since).all();
+    const dayMap = new Map((dayRows.results || []).map((r) => [r.d, r.c]));
+    const byDay = [];
+    for (let i = 13; i >= 0; i--) {
+      const d = new Date(Date.now() - i * 86400000);
+      const key = d.toISOString().slice(0, 10);
+      byDay.push({ date: key.slice(5), count: dayMap.get(key) || 0 });
+    }
+    return json({ classes: classes.results || [], students: students.results || [], byDay });
   }
 
   // Student enter
