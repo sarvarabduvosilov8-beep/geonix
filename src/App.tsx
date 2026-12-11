@@ -1,3 +1,4 @@
+import React from 'react';
 import { ComponentType, lazy, Suspense, useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 const Lab = lazy(() => import('./pages/Lab'));
@@ -14,6 +15,30 @@ const Admin = lazy(() => import('./pages/Admin'));
 const Teacher = lazy(() => import('./pages/Teacher'));
 const Student = lazy(() => import('./pages/Student'));
 import { onLabRequest, readLabRequest, LabRequest } from './lib/labBridge';
+
+class ErrorBoundary extends React.Component<{ children: React.ReactNode }, { error: string | null }> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { error: null };
+  }
+  static getDerivedStateFromError(err: any) {
+    return { error: String(err?.message || err) };
+  }
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="flex h-dvh items-center justify-center px-4 text-slate-100">
+          <div className="glass max-w-md p-5 text-center">
+            <h2 className="text-[14px] font-semibold text-rose-300">Xato</h2>
+            <p className="mt-2 text-[12px] text-slate-300">{this.state.error}</p>
+            <button type="button" className="mt-3 btn" onClick={() => window.location.assign('/')}>Bosh sahifaga</button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 type PageId = 'lab' | 'projection' | 'coords' | 'slicer' | 'ai' | 'builder' | 'problems' | 'formulas' | 'exotic';
 
@@ -147,6 +172,17 @@ export default function App() {
   const [online, setOnline] = useState(typeof navigator === 'undefined' ? true : navigator.onLine);
   const [sheet, setSheet] = useState(false);
   const [labSeed, setLabSeed] = useState<LabRequest | null>(() => readLabRequest());
+  const [path, setPath] = useState(() => (typeof window === 'undefined' ? '/' : window.location.pathname));
+  useEffect(() => {
+    const onPop = () => setPath(window.location.pathname);
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+  const navigateTo = (to: string) => {
+    if (to === path) return;
+    window.history.pushState({}, '', to);
+    setPath(to);
+  };
 
   useEffect(() => {
     const on = () => setOnline(true);
@@ -175,25 +211,24 @@ export default function App() {
     setSheet(false);
   };
 
-  const pathname = window.location.pathname;
-  if (pathname.startsWith('/admin')) {
+  if (path.startsWith('/admin')) {
     return (
       <Suspense fallback={<div className="flex h-full items-center justify-center text-[12px] text-slate-400">Yuklanmoqda…</div>}>
-        <Admin />
+        <ErrorBoundary><Admin /></ErrorBoundary>
       </Suspense>
     );
   }
-  if (pathname.startsWith('/teacher')) {
+  if (path.startsWith('/teacher')) {
     return (
       <Suspense fallback={<div className="flex h-full items-center justify-center text-[12px] text-slate-400">Yuklanmoqda…</div>}>
-        <Teacher />
+        <ErrorBoundary><Teacher /></ErrorBoundary>
       </Suspense>
     );
   }
-  if (pathname.startsWith('/s/')) {
+  if (path.startsWith('/s/')) {
     return (
       <Suspense fallback={<div className="flex h-full items-center justify-center text-[12px] text-slate-400">Yuklanmoqda…</div>}>
-        <Student />
+        <ErrorBoundary><Student /></ErrorBoundary>
       </Suspense>
     );
   }
